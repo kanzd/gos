@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Force Quit…
+Exec=xfce4-taskmanager
+Icon=process-stop
+Terminal=false

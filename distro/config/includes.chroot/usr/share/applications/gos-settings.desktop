@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+GenericName=GOS Settings
+Comment=Customize the appearance, dock, effects and more
+Exec=gos-settings
+Icon=preferences-system
+Categories=Settings;DesktopSettings;GTK;
+Keywords=theme;wallpaper;dock;dark;accent;appearance;

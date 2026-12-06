@@ -1,0 +1,172 @@
+#!/bin/sh
+# GOS: install defaults, render artwork and apply branding.
+set -e
+G=/usr/share/gos
+
+# ---------------------------------------------------------------- artwork
+# Wallpapers ship as JPEGs (tools/make-wallpapers.py); any SVG ones are rendered here.
+for svg in "$G"/wallpapers/*.svg; do
+    [ -f "$svg" ] || continue
+    rsvg-convert -w 2560 -h 1600 "$svg" -o "${svg%.svg}.png"
+done
+rsvg-convert -w 256 -h 256 "$G/logo/gos-logo.svg" -o "$G/logo/gos-logo-256.png"
+for s in 16 24 32 48 64 128 256; do
+    install -d "/usr/share/icons/hicolor/${s}x${s}/apps"
+    rsvg-convert -w $s -h $s "$G/logo/gos-logo.svg" -o "/usr/share/icons/hicolor/${s}x${s}/apps/gos-logo.png"
+done
+install -Dm644 "$G/logo/gos-logo.svg" /usr/share/icons/hicolor/scalable/apps/gos-logo.svg
+install -Dm644 "$G/logo/gos-logo-symbolic.svg" /usr/share/icons/hicolor/symbolic/apps/gos-logo-symbolic.svg
+install -Dm644 "$G/logo/gos-logo-symbolic.svg" /usr/share/icons/hicolor/scalable/apps/gos-logo-symbolic.svg
+gtk-update-icon-cache -f -q /usr/share/icons/hicolor || true
+
+# Cove icon, taken from the Cove installer itself.
+if [ -f /opt/gos/cove/CoveSetup.exe ] && command -v wrestool >/dev/null; then
+    T=$(mktemp -d)
+    wrestool -x -t 14 /opt/gos/cove/CoveSetup.exe -o "$T" 2>/dev/null || true
+    for ico in "$T"/*.ico; do [ -f "$ico" ] && icotool -x -o "$T" "$ico" 2>/dev/null || true; done
+    BEST=$(ls -S "$T"/*.png 2>/dev/null | head -n 1)
+    if [ -n "$BEST" ]; then
+        install -Dm644 "$BEST" /usr/share/icons/hicolor/256x256/apps/cove.png
+        gtk-update-icon-cache -f -q /usr/share/icons/hicolor || true
+    fi
+    rm -rf "$T"
+fi
+[ -f /usr/share/icons/hicolor/256x256/apps/cove.png ] || sed -i 's/^Icon=cove$/Icon=web-browser/' /usr/share/applications/cove.desktop
+
+# ---------------------------------------------------------------- desktop defaults
+install -d /etc/xdg/xfce4/xfconf/xfce-perchannel-xml /etc/xdg/xfce4/panel
+cp "$G"/defaults/xfconf/*.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/
+
+# Fallback dock: if Plank is not available, add a centred dock panel at the bottom.
+if [ "$(cat $G/dock-backend 2>/dev/null)" = "panel" ]; then
+python3 - <<'PY'
+p = "/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
+x = open(p).read()
+x = x.replace('<value type="int" value="1"/>\n    <property name="dark-mode"',
+              '<value type="int" value="1"/>\n    <value type="int" value="2"/>\n    <property name="dark-mode"', 1)
+dock_panel = '''    <property name="panel-2" type="empty">
+      <property name="position" type="string" value="p=10;x=0;y=0"/>
+      <property name="length" type="double" value="1"/>
+      <property name="length-adjust" type="bool" value="true"/>
+      <property name="position-locked" type="bool" value="true"/>
+      <property name="size" type="uint" value="60"/>
+      <property name="icon-size" type="uint" value="48"/>
+      <property name="background-style" type="uint" value="1"/>
+      <property name="background-rgba" type="array">
+        <value type="double" value="0.97"/><value type="double" value="0.97"/>
+        <value type="double" value="0.98"/><value type="double" value="0.7"/>
+      </property>
+      <property name="plugin-ids" type="array"><value type="int" value="10"/></property>
+    </property>
+  </property>
+  <property name="plugins" type="empty">'''
+x = x.replace('  </property>\n  <property name="plugins" type="empty">', dock_panel, 1)
+x = x.replace('  </property>\n</channel>', '''    <property name="plugin-10" type="string" value="docklike"/>
+  </property>
+</channel>''', 1)
+open(p, "w").write(x)
+PY
+fi
+cp /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml /etc/xdg/xfce4/panel/default.xml
+install -Dm644 "$G/defaults/helpers.rc" /etc/xdg/xfce4/helpers.rc
+
+# Plank dock items for every new user (and the live user).
+install -d /etc/skel/.config/plank/dock1/launchers
+cp "$G"/defaults/plank/*.dockitem /etc/skel/.config/plank/dock1/launchers/
+
+# XDG user folders and a Wallpapers folder.
+install -d /etc/skel/Pictures/Wallpapers
+
+# System-wide dconf defaults (dock settings, GTK theme for GNOME apps).
+command -v dconf >/dev/null && dconf update || true
+
+# Picom: GOS starts its own instance with a generated config, so disable the package autostart.
+rm -f /etc/xdg/autostart/picom.desktop
+
+# Lock screen (light-locker + the login screen): GOS Settings starts it, so it can
+# stay off in the live session, where nobody knows the password.
+rm -f /etc/xdg/autostart/light-locker.desktop
+
+# ---------------------------------------------------------------- login screen
+install -d /etc/lightdm/lightdm.conf.d
+GREETER=lightdm-gtk-greeter
+[ -f /usr/share/xgreeters/slick-greeter.desktop ] && GREETER=slick-greeter
+cat > /etc/lightdm/lightdm.conf.d/50-gos.conf <<CONF
+[Seat:*]
+greeter-session=$GREETER
+user-session=xfce
+greeter-hide-users=false
+CONF
+
+# ---------------------------------------------------------------- boot splash
+P=/usr/share/plymouth/themes/gos
+rsvg-convert -w 128 -h 128 $P/logo.svg -o $P/logo.png
+rsvg-convert $P/track.svg -o $P/track.png
+rsvg-convert $P/fill.svg -o $P/fill.png
+plymouth-set-default-theme gos || true
+
+# ---------------------------------------------------------------- branding
+rm -f /etc/os-release
+cat > /etc/os-release <<OSR
+PRETTY_NAME="GOS 1.0 (Aurora)"
+NAME="GOS"
+VERSION_ID="1.0"
+VERSION="1.0 (Aurora)"
+VERSION_CODENAME=trixie
+ID=gos
+ID_LIKE=debian
+LOGO=gos-logo
+OSR
+printf 'GOS 1.0 \n \l\n\n' > /etc/issue
+echo "GOS 1.0" > /etc/issue.net
+printf '\nWelcome to GOS 1.0. GOS is free software built on Debian GNU/Linux;\nthe licences of each program are in /usr/share/doc/*/copyright.\n\n' > /etc/motd
+install -d /etc/default/grub.d
+echo 'GRUB_DISTRIBUTOR="GOS"' > /etc/default/grub.d/gos.cfg
+echo 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"' >> /etc/default/grub.d/gos.cfg
+
+# Installer (Calamares) branding
+B=/etc/calamares/branding/gos
+if [ -d /etc/calamares ]; then
+    cp "$G/logo/gos-logo-256.png" $B/logo.png
+    python3 - "$G/wallpapers/aurora-light.jpg" "$B/welcome.png" <<'PY'
+import sys, gi
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf
+GdkPixbuf.Pixbuf.new_from_file_at_scale(sys.argv[1], 600, 375, False).savev(sys.argv[2], "png", [], [])
+PY
+    # Password page: Debian's dictionary check fails without the cracklib dictionary.
+    install -Dm644 "$G/defaults/calamares-users.conf" /etc/calamares/modules/users.conf
+    # Slideshow backgrounds.
+    n=1; for w in aurora-dark dunes-dark tide-dark nebula aurora-light; do
+        cp "$G/wallpapers/$w.jpg" "$B/slide$n.jpg"; n=$((n + 1))
+    done
+    sed -i 's/^branding:.*/branding: gos/' /etc/calamares/settings.conf || true
+    for f in /etc/calamares/modules/bootloader.conf; do
+        [ -f "$f" ] && sed -i 's/^efiBootloaderId:.*/efiBootloaderId: "gos"/' "$f" || true
+    done
+fi
+# Installer launchers (Debian's package also copies one onto the live desktop at login).
+for f in /usr/share/applications/calamares.desktop /usr/share/applications/calamares-install-debian.desktop; do
+    [ -f "$f" ] || continue
+    sed -i -e 's/^Name=.*/Name=Install GOS/' \
+           -e 's/^Comment=.*/Comment=Install GOS on this computer/' \
+           -e 's/^Icon=.*/Icon=gos-logo/' \
+           -e 's/^Keywords=.*/Keywords=install;installer;gos;setup;/' "$f"
+done
+rm -f /usr/share/applications/calamares.desktop.orig
+# Show one installer entry in Launchpad, not two.
+if [ -f /usr/share/applications/calamares-install-debian.desktop ] && [ -f /usr/share/applications/calamares.desktop ]; then
+    grep -q '^NoDisplay=' /usr/share/applications/calamares.desktop || \
+        echo 'NoDisplay=true' >> /usr/share/applications/calamares.desktop
+fi
+
+# LibreOffice: open straight to the document (no first-run wizard / tip of the day).
+LOVER=$(dpkg-query -W -f='${Version}' libreoffice-core 2>/dev/null | sed -e 's/^[0-9]*://' -e 's/^\([0-9]*\.[0-9]*\).*/\1/')
+if [ -n "$LOVER" ] && [ -d /usr/lib/libreoffice/share/registry ]; then
+    sed "s/@LOVER@/$LOVER/" "$G/defaults/libreoffice/gos.xcd" > /usr/lib/libreoffice/share/registry/gos.xcd
+fi
+
+# Make sure every GOS tool is executable.
+chmod 755 /usr/bin/gos-*
+fc-cache -f >/dev/null 2>&1 || true
+update-initramfs -u || true

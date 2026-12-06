@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Lock Screen
+Exec=gos-power lock
+Icon=system-lock-screen
+Terminal=false

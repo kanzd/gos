@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Log Out…
+Exec=gos-power logout
+Icon=system-log-out
+Terminal=false

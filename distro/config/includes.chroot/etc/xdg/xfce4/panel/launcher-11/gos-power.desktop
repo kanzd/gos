@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Power
+Comment=Sleep, restart or shut down
+Exec=gos-power menu
+Icon=system-shutdown-symbolic
+Terminal=false

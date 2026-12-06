@@ -1,0 +1,46 @@
+name: Build GOS ISO
+
+on:
+  push:
+    branches: [main]
+    paths: ["distro/**", "build.sh", ".github/workflows/build-iso.yml"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shell scripts
+        run: |
+          for f in build.sh build-in-docker.sh distro/auto/* distro/config/hooks/normal/* \
+                   distro/config/includes.chroot/usr/bin/gos-session \
+                   distro/config/includes.chroot/usr/bin/gos-cove \
+                   distro/config/includes.chroot/usr/bin/gos-spotlight \
+                   distro/config/includes.chroot/usr/bin/gos-launchpad; do
+            bash -n "$f" && echo "ok $f"
+          done
+      - name: Check Python
+        run: python3 -m py_compile distro/config/includes.chroot/usr/bin/gos-settings
+      - name: Check XML
+        run: for f in distro/config/includes.chroot/usr/share/gos/defaults/xfconf/*.xml; do xmllint --noout "$f"; done
+
+  iso:
+    needs: lint
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+      - name: Build in Debian 13 container
+        env:
+          COVE_URL: ${{ vars.COVE_URL }}
+        run: ./build-in-docker.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gos-iso
+          path: out/
+          retention-days: 7

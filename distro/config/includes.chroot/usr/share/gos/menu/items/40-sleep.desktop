@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Sleep
+Exec=gos-power sleep
+Icon=weather-clear-night
+Terminal=false

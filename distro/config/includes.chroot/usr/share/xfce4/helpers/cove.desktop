@@ -1,0 +1,8 @@
+[Desktop Entry]
+Version=1.0
+Icon=cove
+Type=X-XFCE-Helper
+Name=Cove
+X-XFCE-Category=WebBrowser
+X-XFCE-Commands=gos-cove
+X-XFCE-CommandsWithParameter=gos-cove "%s"

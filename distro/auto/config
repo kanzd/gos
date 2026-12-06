@@ -1,0 +1,25 @@
+#!/bin/sh
+# GOS live-build configuration (Debian 13 "trixie", amd64)
+set -e
+
+lb config noauto \
+    --distribution trixie \
+    --architectures amd64 \
+    --linux-flavours amd64 \
+    --archive-areas "main contrib non-free non-free-firmware" \
+    --binary-images iso-hybrid \
+    --debian-installer none \
+    --apt-recommends false \
+    --firmware-binary true \
+    --firmware-chroot true \
+    --security true \
+    --updates true \
+    --memtest none \
+    --cache-stages "none" \
+    --build-with-chroot false \
+    --iso-application "GOS" \
+    --iso-publisher "GOS Project" \
+    --iso-volume "GOS 1.0" \
+    --image-name "gos-1.0" \
+    --bootappend-live "boot=live components quiet splash username=gos user-fullname=GOS hostname=gos locales=en_US.UTF-8" \
+    "${@}"

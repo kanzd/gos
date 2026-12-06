@@ -1,0 +1,54 @@
+#!/bin/sh
+# GOS: packages whose availability differs between Debian releases.
+# Each one is tried on its own so a missing package never breaks the build.
+set -e
+export DEBIAN_FRONTEND=noninteractive
+
+try_install() {
+    for pkg in "$@"; do
+        if apt-get install -y --no-install-recommends "$pkg"; then
+            echo "GOS: installed $pkg"; return 0
+        fi
+    done
+    echo "GOS: none of [$*] could be installed - skipping"
+    return 0
+}
+
+# Login screen: macOS-like centered greeter, with a fallback.
+try_install slick-greeter lightdm-gtk-greeter
+
+# Dock with magnification (Plank). Fallback: a dock-style XFCE panel.
+mkdir -p /usr/share/gos
+if apt-get install -y --no-install-recommends plank; then
+    echo plank > /usr/share/gos/dock-backend
+else
+    try_install xfce4-docklike-plugin
+    echo panel > /usr/share/gos/dock-backend
+fi
+
+# Polkit authentication agent (needed for "enter your password" prompts).
+try_install mate-polkit polkit-gnome lxpolkit
+try_install pkexec
+
+# Nice-to-have extras.
+try_install fonts-jetbrains-mono
+try_install libreoffice-style-sukapura libreoffice-style-colibre
+try_install xdotool
+try_install libxml2-utils
+try_install winetricks
+
+# 32-bit Wine: many older Windows programs are 32-bit.
+dpkg --add-architecture i386
+apt-get update
+try_install wine32:i386
+
+# Make double-clicking .exe/.msi files open them with Wine.
+try_install binfmt-support
+
+# Video player (also plays the GOS intro film). mpv is light and fast on old PCs;
+# Celluloid gives it a friendly window.
+try_install mpv
+try_install celluloid
+
+# Chinese / Japanese / Korean text on web pages (one small font instead of boxes).
+try_install fonts-wqy-microhei

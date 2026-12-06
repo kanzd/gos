@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Cove
+GenericName=Web Browser
+Comment=A fast, private web browser
+Exec=gos-cove %U
+Icon=cove
+Terminal=false
+StartupNotify=true
+StartupWMClass=Cove
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+Keywords=web;internet;browser;

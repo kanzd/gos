@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Restart…
+Exec=gos-power restart
+Icon=system-reboot
+Terminal=false

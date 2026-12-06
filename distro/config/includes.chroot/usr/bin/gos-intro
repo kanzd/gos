@@ -1,0 +1,18 @@
+#!/bin/sh
+# Play the GOS intro video full-screen. Esc, Enter, Space or a click ends it.
+#   gos-intro           play it
+#   gos-intro --first   play it once, at the first login of an installed system
+VIDEO=/usr/share/gos/intro/gos-intro.mp4
+SEEN="$HOME/.config/gos/intro-seen"
+[ -f "$VIDEO" ] || exit 0
+if [ "$1" = "--first" ]; then
+    [ -e "$SEEN" ] && exit 0
+    grep -qw 'boot=live' /proc/cmdline && exit 0      # not during the live / install session
+    mkdir -p "$(dirname "$SEEN")"; touch "$SEEN"
+    sleep 3                                          # let the desktop settle first
+fi
+if command -v mpv >/dev/null; then
+    exec mpv --fs --ontop --no-osc --no-osd-bar --osd-level=0 --really-quiet --keep-open=no \
+             --input-conf=/usr/share/gos/intro/input.conf --title="GOS" "$VIDEO"
+fi
+exec xdg-open "$VIDEO"

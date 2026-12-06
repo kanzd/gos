@@ -1,0 +1,20 @@
+# GOS defaults for the Plank dock and GTK apps
+[net/launchpad/plank/docks/dock1]
+theme='GOS'
+icon-size=48
+zoom-enabled=true
+zoom-percent=160
+position='bottom'
+alignment='center'
+hide-mode='none'
+pressure-reveal=false
+show-dock-item=false
+lock-items=false
+dock-items=['01-files.dockitem', '02-launchpad.dockitem', '03-cove.dockitem', '04-writer.dockitem', '05-calc.dockitem', '06-impress.dockitem', '07-notes.dockitem', '08-terminal.dockitem', '09-settings.dockitem', '10-trash.dockitem']
+
+[org/gnome/desktop/interface]
+gtk-theme='WhiteSur-Light'
+icon-theme='WhiteSur'
+cursor-theme='WhiteSur-cursors'
+font-name='Inter 10'
+color-scheme='default'

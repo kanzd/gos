@@ -1,0 +1,101 @@
+#!/bin/sh
+# GOS: install the Cove browser.
+#
+# Cove is an Electron app. Its Windows installer carries the whole app as
+# JavaScript in resources/app.asar, with no Windows-only native modules, so GOS
+# runs it natively on the Linux build of the same Electron version
+# (build.sh downloads and checksum-verifies it). This is far faster and
+# lighter than running Cove.exe through Wine.
+#
+# Without the Linux Electron the hook falls back to the Windows app under Wine;
+# without the installer at all, Firefox is the browser.
+set -e
+export DEBIAN_FRONTEND=noninteractive
+D=/opt/gos/cove
+SETUP=$D/CoveSetup.exe
+ELECTRON=$D/electron-linux-x64.zip
+
+# Best case: Cove's own Linux package, built from its source (packages/build-cove.sh)
+# and installed by live-build from config/packages.chroot. Nothing to unpack.
+DEB_BIN=$(dpkg -L cove-browser 2>/dev/null | grep -E '^/opt/[^/]+/cove-browser$' | head -n 1)
+if [ -n "$DEB_BIN" ] && [ -x "$DEB_BIN" ]; then
+    mkdir -p "$D"
+    echo deb > "$D/mode"
+    echo "$DEB_BIN" > "$D/bin"
+    rm -f "$SETUP" "$ELECTRON"
+    DESK=$(dpkg -L cove-browser | grep -E '^/usr/share/applications/.*\.desktop$' | head -n 1)
+    WMC=$(grep -m1 '^StartupWMClass=' "$DESK" 2>/dev/null | cut -d= -f2)
+    ICON=$(grep -m1 '^Icon=' "$DESK" 2>/dev/null | cut -d= -f2)
+    # GOS's own launcher (cove.desktop -> gos-cove, with the Firefox fallback) is the
+    # one in the Dock and Launchpad; it takes the package's icon and window class.
+    [ -n "$ICON" ] && sed -i "s/^Icon=.*/Icon=$ICON/" /usr/share/applications/cove.desktop /usr/share/xfce4/helpers/cove.desktop
+    [ -n "$WMC" ] && sed -i "s/^StartupWMClass=.*/StartupWMClass=$WMC/" /usr/share/applications/cove.desktop
+    # One Cove, not two: move the package's own launcher aside (a dpkg diversion
+    # survives Cove updates). Otherwise the Dock matches Cove's window to that
+    # file and shows a second Cove icon next to the GOS one.
+    if [ -n "$DESK" ]; then
+        dpkg-divert --package gos --rename --divert "$DESK.gos-hidden" --add "$DESK"
+        update-desktop-database -q /usr/share/applications 2>/dev/null || true
+    fi
+    gtk-update-icon-cache -f -q /usr/share/icons/hicolor || true
+    echo "GOS: Cove $(dpkg-query -W -f='${Version}' cove-browser) installed from its Linux package ($DEB_BIN, window class ${WMC:-?})"
+    exit 0
+fi
+
+if [ ! -f "$SETUP" ]; then
+    echo "GOS: no Cove installer in the image - Firefox will be the browser"
+    rm -f "$ELECTRON"; exit 0
+fi
+
+apt-get install -y --no-install-recommends 7zip
+W=/var/tmp/gos-cove
+rm -rf "$W"; mkdir -p "$W/win"
+7z x -y -o"$W" "$SETUP" '$PLUGINSDIR/app-64.7z' >/dev/null
+7z x -y -o"$W/win" "$W/\$PLUGINSDIR/app-64.7z" >/dev/null
+test -f "$W/win/resources/app.asar"
+
+# Cove's own icon (1024 px PNG inside the app).
+python3 /usr/lib/gos/asar.py extract "$W/win/resources/app.asar" "$W/asar"
+if [ -f "$W/asar/build/icon.png" ]; then
+    python3 - "$W/asar/build/icon.png" <<'PY'
+import sys, os, gi
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf
+src = GdkPixbuf.Pixbuf.new_from_file(sys.argv[1])
+for s in (16, 24, 32, 48, 64, 128, 256, 512):
+    d = "/usr/share/icons/hicolor/%dx%d/apps" % (s, s)
+    os.makedirs(d, exist_ok=True)
+    src.scale_simple(s, s, GdkPixbuf.InterpType.HYPER).savev(d + "/cove.png", "png", [], [])
+PY
+    gtk-update-icon-cache -f -q /usr/share/icons/hicolor || true
+    sed -i 's/^Icon=.*/Icon=cove/' /usr/share/applications/cove.desktop
+fi
+
+if [ -f "$ELECTRON" ]; then
+    # Native: Linux Electron + Cove's app.asar.
+    rm -rf "$D/app" "$D/native"; mkdir -p "$D/native"
+    7z x -y -o"$D/native" "$ELECTRON" >/dev/null
+    rm -f "$D/native/resources/default_app.asar"
+    cp "$W/win/resources/app.asar" "$D/native/resources/app.asar"
+    [ -f "$W/win/resources/app-update.yml" ] || true   # Windows auto-updater: not used on GOS
+    mv "$D/native/electron" "$D/native/cove"
+    chmod 755 "$D/native/cove" "$D/native/chrome_crashpad_handler" "$D/native"/*.so*
+    # Chromium's sandbox helper must be setuid root.
+    chown root:root "$D/native/chrome-sandbox"; chmod 4755 "$D/native/chrome-sandbox"
+    chmod -R a+rX "$D/native"
+    # Libraries Electron needs (most already come with GTK/Firefox).
+    apt-get install -y --no-install-recommends libnss3 libgbm1 libasound2t64 libxss1 libxtst6 \
+        libnotify4 libsecret-1-0 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libxkbcommon0 libxshmfence1
+    MISSING=$(ldd "$D/native/cove" | grep 'not found' || true)
+    if [ -n "$MISSING" ]; then echo "GOS: Cove is missing libraries:"; echo "$MISSING"; exit 1; fi
+    echo native > $D/mode
+    sed -i 's/^StartupWMClass=.*/StartupWMClass=Cove/' /usr/share/applications/cove.desktop
+    echo "GOS: Cove installed natively in $D/native ($(du -sh "$D/native" | cut -f1))"
+else
+    # Fallback: the Windows build through Wine.
+    rm -rf "$D/app"; mv "$W/win" "$D/app"
+    chmod -R a+rX "$D/app"
+    echo wine > $D/mode
+    echo "GOS: Cove installed for Wine in $D/app ($(du -sh "$D/app" | cut -f1))"
+fi
+rm -rf "$W" "$SETUP" "$ELECTRON"

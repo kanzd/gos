@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Windows App Runner
+Comment=Run Windows programs on GOS
+Exec=wine start /unix %f
+Icon=wine
+NoDisplay=true
+MimeType=application/x-ms-dos-executable;application/x-msi;application/x-ms-shortcut;application/x-msdownload;

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=System Settings…
+Exec=gos-settings
+Icon=preferences-system
+Terminal=false

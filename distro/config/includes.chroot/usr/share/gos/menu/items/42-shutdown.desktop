@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Shut Down…
+Exec=gos-power shutdown
+Icon=system-shutdown
+Terminal=false

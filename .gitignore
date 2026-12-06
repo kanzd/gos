@@ -1,0 +1,7 @@
+Cove*.exe
+out/
+build/
+*.iso
+*.iso.sha256
+__pycache__/
+packages/cove-browser_*.deb

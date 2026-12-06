@@ -1,0 +1,30 @@
+/* GOS Launchpad: full-screen app grid over a dimmed, blurred desktop */
+* {
+    font: "Inter 12";
+    background-color: transparent;
+    text-color: #ffffff;
+}
+window {
+    transparency: "real";
+    fullscreen: true;
+    background-color: rgba(20, 20, 30, 0.45);
+}
+mainbox { children: [ inputbar, listview ]; padding: 6% 12% 4% 12%; spacing: 48px; }
+inputbar {
+    children: [ icon-search, entry ];
+    expand: false;
+    margin: 0 36%;
+    padding: 8px 14px;
+    spacing: 8px;
+    border-radius: 10px;
+    background-color: rgba(255, 255, 255, 0.16);
+    border: 1px;
+    border-color: rgba(255, 255, 255, 0.18);
+}
+icon-search { expand: false; filename: "system-search-symbolic"; size: 16px; vertical-align: 0.5; }
+entry { placeholder: "Search"; placeholder-color: rgba(255,255,255,0.6); horizontal-align: 0; vertical-align: 0.5; }
+listview { columns: 7; lines: 4; spacing: 28px; flow: horizontal; fixed-columns: true; scrollbar: false; }
+element { orientation: vertical; padding: 14px 6px; spacing: 10px; border-radius: 16px; }
+element selected.normal { background-color: rgba(255, 255, 255, 0.16); }
+element-icon { size: 80px; horizontal-align: 0.5; }
+element-text { horizontal-align: 0.5; text-color: inherit; }

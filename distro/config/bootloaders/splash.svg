@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 640 480">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B0F2A"/><stop offset="0.55" stop-color="#121A45"/><stop offset="1" stop-color="#22164A"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.2" r="0.45">
+      <stop offset="0" stop-color="#6C7BFF" stop-opacity="0.38"/><stop offset="1" stop-color="#6C7BFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4FD1FF"/><stop offset="0.5" stop-color="#7B6CFF"/><stop offset="1" stop-color="#FF5FA8"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="480" fill="url(#bg)"/>
+  <rect width="640" height="480" fill="url(#glow)"/>
+  <g transform="translate(288,36) scale(0.125)">
+    <path d="M362.7 181.3 A132 132 0 1 0 388 262 L 278 262" fill="none" stroke="url(#ring)" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="408" cy="122" r="21" fill="#FFFFFF"/>
+  </g>
+  <text x="320" y="138" text-anchor="middle" font-family="DejaVu Sans" font-size="30" font-weight="bold" fill="#FFFFFF" letter-spacing="6">GOS</text>
+  <text x="320" y="162" text-anchor="middle" font-family="DejaVu Sans" font-size="12" fill="#AEB8D6">Version 1.0 · @ARCHITECTURE@</text>
+</svg>

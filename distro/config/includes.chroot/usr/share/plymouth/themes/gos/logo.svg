@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 512 512">
+  <!-- The GOS mark without its tile: for dark backgrounds (boot splash, installer, intro). -->
+  <defs>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4FD1FF"/><stop offset="0.5" stop-color="#7B6CFF"/><stop offset="1" stop-color="#FF5FA8"/>
+    </linearGradient>
+  </defs>
+  <path d="M362.7 181.3 A132 132 0 1 0 388 262 L 278 262" fill="none" stroke="url(#ring)" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="408" cy="122" r="21" fill="#FFFFFF"/>
+</svg>

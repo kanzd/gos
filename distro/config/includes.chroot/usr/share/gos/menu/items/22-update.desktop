@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Software Update…
+Exec=gos-settings --update
+Icon=system-software-update
+Terminal=false

@@ -1,0 +1,8 @@
+#!/bin/sh
+# GOS: remove build-only tools and caches to keep the image small.
+set -e
+export DEBIAN_FRONTEND=noninteractive
+apt-get purge -y git sassc libglib2.0-dev-bin icoutils 7zip || true
+apt-get autoremove --purge -y || true
+apt-get clean
+rm -rf /tmp/* /var/tmp/* /root/.cache

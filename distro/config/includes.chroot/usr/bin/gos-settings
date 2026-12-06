@@ -1,0 +1,1180 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+GOS Settings - the customisation centre of GOS.
+
+    gos-settings                 open the Settings window
+    gos-settings --page NAME     open on a page (appearance, wallpaper, dock, windows,
+                                 effects, display, power, devices, apps, keyboard, about)
+    gos-settings --apply         apply the saved settings (run at login)
+    gos-settings --auto-tick     re-check automatic light/dark mode and wallpaper rotation
+    gos-settings --update        open Software Update
+
+All choices are stored in ~/.config/gos/settings.json and applied through
+xfconf (XFCE), gsettings (Plank dock) and a generated picom.conf (effects).
+
+License: MIT
+"""
+import datetime
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+CONF_DIR = os.path.join(HOME, ".config", "gos")
+CONF_FILE = os.path.join(CONF_DIR, "settings.json")
+PICOM_CONF = os.path.join(CONF_DIR, "picom.conf")
+STATE_FILE = os.path.join(CONF_DIR, "state.json")
+SHARE = "/usr/share/gos"
+WALL_DIRS = [os.path.join(SHARE, "wallpapers"), os.path.join(HOME, "Pictures", "Wallpapers")]
+PLANK_SCHEMA = "net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/"
+
+ACCENTS = [  # (id, label, colour)
+    ("blue", "Blue", "#0A84FF"), ("purple", "Purple", "#BF5AF2"), ("pink", "Pink", "#FF375F"),
+    ("red", "Red", "#FF453A"), ("orange", "Orange", "#FF9F0A"), ("yellow", "Yellow", "#FFD60A"),
+    ("green", "Green", "#30D158"), ("grey", "Graphite", "#8E8E93"),
+]
+# Wallpapers that come in a light and a dark version switch with the appearance.
+DYNAMIC_WALLPAPERS = ["aurora", "dunes", "tide"]
+
+DEFAULTS = {
+    "appearance": "light",          # light | dark | auto
+    "accent": "blue",
+    "wallpaper": "aurora",          # built-in name or an absolute file path
+    "dynamic_wallpaper": True,
+    "dock_size": 48,
+    "dock_magnify": True,
+    "dock_zoom": 160,
+    "dock_position": "bottom",
+    "dock_autohide": False,
+    "menubar_autohide": False,
+    "clock_date": True,
+    "clock_24h": False,
+    "clock_seconds": False,
+    "buttons_left": True,
+    "double_click": "maximize",
+    "snap": True,
+    "workspaces": 2,
+    "low_end": None,                # None = detect automatically on first login
+    "animations": True,
+    "animation_speed": "normal",    # fast | normal | slow
+    "blur": True,
+    "transparency": True,
+    "shadows": True,
+    "corner_radius": 12,
+    "font_size": 10,
+    "scale": 100,
+    "cursor_size": 24,
+    "font": "Inter",
+    "browser": "cove",
+    "dark_from": 19,                # Auto appearance: dark from this hour ...
+    "dark_to": 7,                   # ... until this hour
+    "wallpaper_rotate": 0,          # minutes between wallpaper changes, 0 = never
+    "open_animation": "zoom",       # zoom | fade | slide | none
+    "minimize_animation": "genie",  # genie | scale | fade
+    "switcher_style": "icons",      # icons (like Cmd+Tab) | list
+    "display_off": 10,              # minutes of inactivity before the display sleeps, 0 = never
+    "sleep_after": 0,               # minutes of inactivity before the computer sleeps, 0 = never
+    "lock_screen": None,            # None = on for installed systems, off in the live session
+    "power_button": "ask",          # ask | sleep | shutdown
+    "lid_close": "sleep",           # sleep | display | nothing
+}
+
+FONTS = [("Inter", "Inter"), ("Noto Sans", "Noto Sans"), ("DejaVu Sans", "DejaVu Sans")]
+
+
+def live_session():
+    try:
+        with open("/proc/cmdline") as f:
+            return "boot=live" in f.read().split()
+    except OSError:
+        return False
+
+
+# --------------------------------------------------------------------------- utilities
+def run(cmd, wait=True):
+    """Run a command, never raising: settings must not crash the desktop."""
+    try:
+        if wait:
+            return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  universal_newlines=True, timeout=20).stdout
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return ""
+
+
+def have(cmd):
+    return shutil.which(cmd) is not None
+
+
+def xfset(channel, prop, typ, value):
+    if isinstance(value, bool):
+        value = "true" if value else "false"
+    run(["xfconf-query", "-c", channel, "-p", prop, "-n", "-t", typ, "-s", str(value)])
+
+
+def xfset_array(channel, prop, typ, values):
+    cmd = ["xfconf-query", "-c", channel, "-p", prop, "-n", "-a"]
+    for v in values:
+        cmd += ["-t", typ, "-s", str(v)]
+    run(cmd)
+
+
+def load_json(path, fallback):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return fallback
+
+
+def save_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, path)
+
+
+def load_settings():
+    s = dict(DEFAULTS)
+    s.update(load_json(CONF_FILE, {}))
+    return s
+
+
+def detect_low_end():
+    """Low-end: under 3 GB of RAM, or no hardware 3D acceleration."""
+    try:
+        with open("/proc/meminfo") as f:
+            kb = int(f.readline().split()[1])
+        if kb < 3 * 1024 * 1024:
+            return True
+    except (OSError, ValueError, IndexError):
+        pass
+    out = run(["glxinfo", "-B"]) if have("glxinfo") else ""
+    return "llvmpipe" in out or "softpipe" in out
+
+
+def is_dark(s):
+    if s["appearance"] == "auto":
+        h = datetime.datetime.now().hour
+        a, b = int(s.get("dark_from", 19)), int(s.get("dark_to", 7))
+        return (h >= a or h < b) if a > b else (a <= h < b)
+    return s["appearance"] == "dark"
+
+
+def dock_backend():
+    try:
+        with open(os.path.join(SHARE, "dock-backend")) as f:
+            return f.read().strip()
+    except OSError:
+        return "plank" if have("plank") else "panel"
+
+
+# --------------------------------------------------------------------------- wallpapers
+def wallpaper_file(name, dark):
+    """Resolve a wallpaper setting to an image file."""
+    if os.path.isabs(name):
+        return name
+    if name in DYNAMIC_WALLPAPERS:
+        name = name + ("-dark" if dark else "-light")
+    for ext in (".png", ".jpg", ".svg"):
+        p = os.path.join(SHARE, "wallpapers", name + ext)
+        if os.path.exists(p):
+            return p
+    return ""
+
+
+def list_wallpapers():
+    """[(setting value, preview file, label)]"""
+    items = []
+    seen = set()
+    for name in DYNAMIC_WALLPAPERS:
+        f = wallpaper_file(name, False)
+        if f:
+            items.append((name, f, name.capitalize() + " (dynamic)"))
+            seen.update({name + "-light", name + "-dark"})
+    for d in WALL_DIRS:
+        for f in sorted(glob.glob(os.path.join(d, "*"))):
+            base, ext = os.path.splitext(os.path.basename(f))
+            if ext.lower() not in (".png", ".jpg", ".jpeg", ".svg", ".webp") or base in seen:
+                continue
+            if d.startswith(SHARE) and ext == ".svg" and os.path.exists(os.path.join(d, base + ".png")):
+                continue
+            seen.add(base)
+            value = base if d.startswith(SHARE) else f
+            items.append((value, f, base.replace("-", " ").capitalize()))
+    return items
+
+
+# --------------------------------------------------------------------------- appliers
+def theme_name(dark, accent):
+    base = "WhiteSur-Dark" if dark else "WhiteSur-Light"
+    for cand in ([base + "-" + accent] if accent != "blue" else []) + [base]:
+        for root in ("/usr/share/themes", os.path.join(HOME, ".themes"), os.path.join(HOME, ".local/share/themes")):
+            if os.path.isdir(os.path.join(root, cand)):
+                return cand
+    return "Adwaita-dark" if dark else "Adwaita"
+
+
+def apply_appearance(s):
+    dark = is_dark(s)
+    theme = theme_name(dark, s["accent"])
+    xfset("xsettings", "/Net/ThemeName", "string", theme)
+    xfset("xfwm4", "/general/theme", "string", theme)
+    icons = "WhiteSur-dark" if dark else "WhiteSur"
+    if not os.path.isdir("/usr/share/icons/" + icons):
+        icons = "WhiteSur" if os.path.isdir("/usr/share/icons/WhiteSur") else "Adwaita"
+    xfset("xsettings", "/Net/IconThemeName", "string", icons)
+    run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "prefer-dark" if dark else "default"])
+    run(["gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", theme])
+    apply_menubar(s)
+    apply_dock(s)
+    apply_wallpaper(s)
+    state = load_json(STATE_FILE, {})
+    state["dark"] = dark
+    save_json(STATE_FILE, state)
+
+
+def monitors():
+    names = []
+    for line in run(["xrandr", "--listmonitors"]).splitlines()[1:]:
+        parts = line.split()
+        if parts:
+            names.append(parts[-1])
+    return names or ["0"]
+
+
+def apply_wallpaper(s):
+    name = s["wallpaper"]
+    dark = is_dark(s)
+    if not s.get("dynamic_wallpaper", True) and name in DYNAMIC_WALLPAPERS:
+        dark = False
+    path = wallpaper_file(name, dark)
+    if not path:
+        return
+    props = [p for p in run(["xfconf-query", "-c", "xfce4-desktop", "-l"]).splitlines() if p.endswith("/last-image")]
+    for mon in monitors():
+        for ws in range(max(1, int(s.get("workspaces", 2)))):
+            p = "/backdrop/screen0/monitor%s/workspace%d/last-image" % (mon, ws)
+            if p not in props:
+                props.append(p)
+    for p in props:
+        xfset("xfce4-desktop", p, "string", path)
+        xfset("xfce4-desktop", p.replace("last-image", "image-style"), "int", 5)
+    # Login screen uses the same picture (best effort, user-writable copy).
+    run(["cp", path, os.path.join(CONF_DIR, "login-wallpaper" + os.path.splitext(path)[1])])
+
+
+def apply_menubar(s):
+    dark = is_dark(s)
+    alpha = 0.62 if (s["transparency"] and not s["low_end"]) else 1.0
+    rgba = [0.12, 0.12, 0.13, alpha * 0.9] if dark else [0.97, 0.97, 0.98, alpha]
+    xfset_array("xfce4-panel", "/panels/panel-1/background-rgba", "double", rgba)
+    xfset("xfce4-panel", "/panels/panel-1/background-style", "uint", 1)
+    xfset("xfce4-panel", "/panels/dark-mode", "bool", dark)
+    xfset("xfce4-panel", "/panels/panel-1/autohide-behavior", "uint", 2 if s["menubar_autohide"] else 0)
+    fmt = "%a %-d %b  " if s["clock_date"] else "%a  "
+    fmt += "%H:%M" if s["clock_24h"] else "%-I:%M"
+    if s["clock_seconds"]:
+        fmt += ":%S"
+    if not s["clock_24h"]:
+        fmt += " %p"
+    xfset("xfce4-panel", "/plugins/plugin-9/digital-time-format", "string", fmt)
+    write_panel_css(dark)
+
+
+GTK_CSS = os.path.join(HOME, ".config", "gtk-3.0", "gtk.css")
+CSS_BEGIN, CSS_END = "/* GOS-MENUBAR-BEGIN */", "/* GOS-MENUBAR-END */"
+# The Alt+Tab / Super+Tab app switcher, styled like the Mac's Cmd+Tab: a frosted,
+# rounded strip of large app icons with the selected one highlighted.
+# Colours follow the current theme, so the block never changes with Light/Dark:
+# the window manager reads gtk.css only when it starts (the same text ships in
+# /etc/skel so it is there from the very first login).
+SWITCHER_CSS = """#xfwm-tabwin { background-color: alpha(@theme_bg_color, 0.80); border-radius: 24px; padding: 16px;
+  border: 1px solid alpha(@theme_fg_color, 0.12); -XfwmTabwinWidget-icon-size: 72; -XfwmTabwinWidget-preview-size: 96; }
+#xfwm-tabwin button { background: transparent; border: none; box-shadow: none; border-radius: 16px; padding: 10px; }
+#xfwm-tabwin button:checked, #xfwm-tabwin button:hover { background-color: alpha(@theme_fg_color, 0.14); }
+#xfwm-tabwin label { color: @theme_fg_color; font-weight: 600; }
+XfdesktopIconView.view, XfdesktopIconView.label { color: #ffffff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85); }"""
+
+
+def write_panel_css(dark):
+    """Menu bar text/icons must contrast with its background; WhiteSur assumes a dark bar."""
+    fg = "#f5f5f7" if dark else "#1d1d1f"
+    block = "\n".join([
+        CSS_BEGIN,
+        "#XfcePanelWindow, #XfcePanelWindow label, #XfcePanelWindow button,",
+        "#XfcePanelWindow image, .xfce4-panel label, .xfce4-panel image { color: %s; }" % fg,
+        "#XfcePanelWindow button { font-weight: 500; }",
+        SWITCHER_CSS,
+        CSS_END,
+    ])
+    old = ""
+    if os.path.exists(GTK_CSS):
+        with open(GTK_CSS) as f:
+            old = f.read()
+    if CSS_BEGIN in old and CSS_END in old:
+        start, end = old.index(CSS_BEGIN), old.index(CSS_END) + len(CSS_END)
+        new = old[:start] + block + old[end:]
+    else:
+        new = (old.rstrip() + "\n\n" if old.strip() else "") + block + "\n"
+    if new == old:
+        return
+    os.makedirs(os.path.dirname(GTK_CSS), exist_ok=True)
+    with open(GTK_CSS, "w") as f:
+        f.write(new)
+    # GTK reads gtk.css when a program starts: restart the panel so it takes effect.
+    if run(["pgrep", "-u", str(os.getuid()), "-x", "xfce4-panel"]).strip():
+        run(["xfce4-panel", "-r"], wait=False)
+
+
+def apply_dock(s):
+    dark = is_dark(s)
+    if dock_backend() == "plank":
+        def g(key, val):
+            run(["gsettings", "set", PLANK_SCHEMA, key, val])
+        g("icon-size", str(int(s["dock_size"])))
+        g("zoom-enabled", "true" if (s["dock_magnify"] and not s["low_end"]) else "false")
+        g("zoom-percent", str(int(s["dock_zoom"])))
+        g("position", "'%s'" % s["dock_position"])
+        g("alignment", "'center'")
+        g("hide-mode", "'%s'" % ("intelligent" if s["dock_autohide"] else "none"))
+        g("theme", "'%s'" % ("GOS-Dark" if dark else "GOS"))
+    else:
+        pos = {"bottom": "p=10", "left": "p=5", "right": "p=1"}.get(s["dock_position"], "p=10")
+        xfset("xfce4-panel", "/panels/panel-2/position", "string", pos + ";x=0;y=0")
+        xfset("xfce4-panel", "/panels/panel-2/size", "uint", int(s["dock_size"]) + 12)
+        xfset("xfce4-panel", "/panels/panel-2/autohide-behavior", "uint", 2 if s["dock_autohide"] else 0)
+
+
+def apply_windows(s):
+    xfset("xfwm4", "/general/button_layout", "string", "CHM|" if s["buttons_left"] else "|HMC")
+    xfset("xsettings", "/Gtk/DecorationLayout", "string",
+          "close,minimize,maximize:" if s["buttons_left"] else ":minimize,maximize,close")
+    xfset("xfwm4", "/general/double_click_action", "string", s["double_click"])
+    xfset("xfwm4", "/general/tile_on_move", "bool", s["snap"])
+    xfset("xfwm4", "/general/snap_to_border", "bool", s["snap"])
+    xfset("xfwm4", "/general/workspace_count", "int", int(s["workspaces"]))
+
+
+def apply_display(s):
+    font = s.get("font", "Inter")
+    xfset("xsettings", "/Gtk/FontName", "string", "%s %d" % (font, int(s["font_size"])))
+    xfset("xfwm4", "/general/title_font", "string",
+          "%s %s %d" % (font, "Semi-Bold" if font == "Inter" else "Bold", int(s["font_size"])))
+    run(["gsettings", "set", "org.gnome.desktop.interface", "font-name", "%s %d" % (font, int(s["font_size"]))])
+    scale = int(s["scale"])
+    xfset("xsettings", "/Xft/DPI", "int", -1 if scale == 100 else int(96 * scale / 100))
+    xfset("xsettings", "/Gtk/CursorThemeSize", "int", int(s["cursor_size"]))
+
+
+def picom_config(s):
+    speed = {"fast": 0.6, "normal": 1.0, "slow": 1.6}.get(s["animation_speed"], 1.0)
+    r = int(s["corner_radius"])
+    lines = [
+        "# Generated by GOS Settings - edits here are overwritten.",
+        'backend = "glx";', "vsync = true;", "use-damage = true;",
+        "detect-rounded-corners = true;", "detect-client-opacity = true;", "detect-transient = true;",
+        "shadow = %s;" % ("true" if s["shadows"] else "false"),
+        "shadow-radius = 22;", "shadow-opacity = 0.30;", "shadow-offset-x = -20;", "shadow-offset-y = -14;",
+        "corner-radius = %d;" % r,
+        'blur-method = "dual_kawase";', "blur-strength = 6;", "blur-background = false;",
+        "fading = %s;" % ("true" if s["animations"] else "false"),
+        "fade-in-step = 0.07;", "fade-out-step = 0.09;",
+    ]
+    menus = "window_type = 'menu' || window_type = 'dropdown_menu' || window_type = 'popup_menu'"
+    rules = [
+        "match = \"window_type = 'tooltip'\"; shadow = false; corner-radius = 6; opacity = 0.96;",
+        "match = \"window_type = 'dock' || window_type = 'desktop'\"; shadow = false; corner-radius = 0;",
+        "match = \"class_g = 'Plank'\"; shadow = false; corner-radius = 0; blur-background = false;",
+        "match = \"fullscreen\"; corner-radius = 0;",
+        "match = \"%s\"; corner-radius = 8;" % menus,
+        "match = \"_GTK_FRAME_EXTENTS@\"; shadow = false;",
+    ]
+    if s["blur"]:
+        rules += [
+            "match = \"class_g = 'Xfce4-panel' && window_type = 'dock'\"; blur-background = true;",
+            "match = \"class_g = 'Rofi'\"; blur-background = true; shadow = false;",
+            "match = \"%s\"; blur-background = true;" % menus,
+            "match = \"class_g = 'Xfce4-terminal' && focused\"; opacity = 0.96; blur-background = true;",
+        ]
+    if s["animations"]:
+        # Menus, tooltips and notifications just fade quickly; only app windows zoom.
+        quick = ('animations = ( { triggers = ["open", "show"]; preset = "appear"; scale = 1.0; duration = 0.10; }, '
+                 '{ triggers = ["close", "hide"]; preset = "disappear"; scale = 1.0; duration = 0.08; } );')
+        rules.append("match = \"%s || window_type = 'tooltip' || window_type = 'notification' || "
+                     "window_type = 'dock' || window_type = 'desktop' || window_type = 'combo' || "
+                     "window_type = 'dnd' || class_g = 'Plank'\"; %s" % (menus, quick))
+    # libconfig lists: comma-separated, no trailing comma.
+    lines.append("rules = (\n" + ",\n".join("  { %s }" % r for r in rules) + "\n);")
+    if s["animations"]:
+        lines.append("animations = (\n" + ",\n".join("  { %s }" % a for a in picom_animations(s, speed)) + "\n);")
+    return "\n".join(lines) + "\n"
+
+
+def picom_animations(s, speed):
+    """Window animations (picom 12). open/close = a window appears or goes away;
+    show/hide = it is restored or minimized (or its desktop is switched)."""
+    d = lambda t: "duration = %.2f;" % (t * speed)
+    anims = []
+    style = s.get("open_animation", "zoom")
+    if style == "zoom":      # grows into place, like opening an app on a Mac
+        anims += ['triggers = ["open"]; preset = "appear"; scale = 0.85; ' + d(0.24),
+                  'triggers = ["close"]; preset = "disappear"; scale = 0.85; ' + d(0.18)]
+    elif style == "fade":
+        anims += ['triggers = ["open"]; preset = "appear"; scale = 1.0; ' + d(0.20),
+                  'triggers = ["close"]; preset = "disappear"; scale = 1.0; ' + d(0.16)]
+    elif style == "slide":
+        anims += ['triggers = ["open"]; preset = "slide-in"; direction = "up"; ' + d(0.26),
+                  'triggers = ["close"]; preset = "slide-out"; direction = "down"; ' + d(0.20)]
+    mini = s.get("minimize_animation", "genie")
+    if mini == "genie":      # swoops down into the Dock and back up out of it
+        anims += ['triggers = ["hide"]; preset = "fly-out"; direction = "down"; ' + d(0.32),
+                  'triggers = ["show"]; preset = "fly-in"; direction = "down"; ' + d(0.30)]
+    elif mini == "scale":
+        anims += ['triggers = ["hide"]; preset = "disappear"; scale = 0.5; ' + d(0.22),
+                  'triggers = ["show"]; preset = "appear"; scale = 0.5; ' + d(0.22)]
+    else:
+        anims += ['triggers = ["hide"]; preset = "disappear"; scale = 1.0; ' + d(0.18),
+                  'triggers = ["show"]; preset = "appear"; scale = 1.0; ' + d(0.18)]
+    # Moving, resizing, zooming and tiling glide instead of jumping.
+    anims.append('triggers = ["geometry"]; preset = "geometry-change"; ' + d(0.22))
+    return anims
+
+
+def apply_switcher(s):
+    """Alt+Tab / Super+Tab: a row of app icons (Cmd+Tab style) or a list with window titles."""
+    xfset("xfwm4", "/general/cycle_tabwin_mode", "int", 0 if s.get("switcher_style", "icons") == "icons" else 1)
+    xfset("xfwm4", "/general/cycle_preview", "bool", False)
+    xfset("xfwm4", "/general/cycle_draw_frame", "bool", False)
+    xfset("xfwm4", "/general/cycle_raise", "bool", False)
+    xfset("xfwm4", "/general/cycle_minimized", "bool", True)
+    xfset("xfwm4", "/general/cycle_hidden", "bool", True)
+    xfset("xfwm4", "/general/cycle_workspaces", "bool", False)
+
+
+# --------------------------------------------------------------------------- lock screen & power
+XFPM = "xfce4-power-manager"
+
+
+def lock_enabled(s):
+    return (not live_session()) if s.get("lock_screen") is None else bool(s["lock_screen"])
+
+
+def apply_power(s):
+    off = int(s.get("display_off", 10))
+    sleep = int(s.get("sleep_after", 0))
+    for src in ("ac", "battery"):
+        xfset(XFPM, "/xfce4-power-manager/dpms-enabled", "bool", off > 0)
+        xfset(XFPM, "/xfce4-power-manager/blank-on-%s" % src, "int", off)
+        xfset(XFPM, "/xfce4-power-manager/dpms-on-%s-sleep" % src, "uint", off)
+        xfset(XFPM, "/xfce4-power-manager/dpms-on-%s-off" % src, "uint", off)
+        # xfce4-power-manager: 14 minutes or less means "never".
+        xfset(XFPM, "/xfce4-power-manager/inactivity-on-%s" % src, "uint", sleep if sleep >= 15 else 14)
+        xfset(XFPM, "/xfce4-power-manager/inactivity-sleep-mode-on-%s" % src, "uint", 1)
+        xfset(XFPM, "/xfce4-power-manager/lid-action-on-%s" % src, "uint",
+              {"sleep": 1, "display": 0, "nothing": 0}.get(s.get("lid_close", "sleep"), 1))
+    xfset(XFPM, "/xfce4-power-manager/power-button-action", "uint",
+          {"ask": 3, "sleep": 1, "shutdown": 4}.get(s.get("power_button", "ask"), 3))
+    xfset(XFPM, "/xfce4-power-manager/sleep-button-action", "uint", 1)
+    lock = lock_enabled(s)
+    xfset(XFPM, "/xfce4-power-manager/lock-screen-suspend-hibernate", "bool", lock)
+    if have("light-locker"):
+        g = lambda k, v: run(["gsettings", "set", "apps.light-locker", k, v])
+        g("lock-on-suspend", "true" if lock else "false")
+        g("lock-on-lid", "true" if lock else "false")
+        g("late-locking", "false")
+        g("lock-after-screensaver", "uint32 %d" % (5 if lock else 0))
+        running = run(["pgrep", "-u", str(os.getuid()), "-x", "light-locker"]).strip()
+        if lock and not running:
+            run(["light-locker"], wait=False)
+        elif not lock and running:
+            run(["pkill", "-u", str(os.getuid()), "-x", "light-locker"])
+    if have("xfce4-power-manager") and not run(["pgrep", "-u", str(os.getuid()), "-x", "xfce4-power-manager"]).strip():
+        run(["xfce4-power-manager"], wait=False)
+
+
+def apply_effects(s):
+    effects_on = not s["low_end"] and (s["blur"] or s["animations"] or s["shadows"] or s["transparency"] or s["corner_radius"] > 0)
+    run(["pkill", "-x", "picom"])
+    if effects_on and have("picom"):
+        os.makedirs(CONF_DIR, exist_ok=True)
+        with open(PICOM_CONF, "w") as f:
+            f.write(picom_config(s))
+        xfset("xfwm4", "/general/use_compositing", "bool", False)
+        run(["picom", "--config", PICOM_CONF], wait=False)
+    else:
+        # Low-end mode: the cheap built-in XFCE compositor instead of picom. It stays
+        # on because the dock needs a compositor for transparency (else it draws black).
+        xfset("xfwm4", "/general/use_compositing", "bool", True)
+        xfset("xfwm4", "/general/show_frame_shadow", "bool", not s["low_end"])
+        xfset("xfwm4", "/general/show_popup_shadow", "bool", False)
+        xfset("xfwm4", "/general/show_dock_shadow", "bool", False)
+    apply_menubar(s)
+    apply_dock(s)
+
+
+def apply_apps(s):
+    desktop = "cove.desktop" if s["browser"] == "cove" else "firefox-esr.desktop"
+    run(["xdg-settings", "set", "default-web-browser", desktop])
+    helper = os.path.join(HOME, ".config", "xfce4", "helpers.rc")
+    os.makedirs(os.path.dirname(helper), exist_ok=True)
+    lines = []
+    if os.path.exists(helper):
+        with open(helper) as f:
+            lines = [l for l in f if not l.startswith("WebBrowser=")]
+    lines.append("WebBrowser=%s\n" % ("cove" if s["browser"] == "cove" else "firefox"))
+    with open(helper, "w") as f:
+        f.writelines(lines)
+
+
+def apply_all(s):
+    if s.get("low_end") is None:
+        s["low_end"] = detect_low_end()
+        save_json(CONF_FILE, s)
+    apply_display(s)
+    apply_windows(s)
+    apply_switcher(s)
+    apply_appearance(s)
+    apply_effects(s)
+    apply_apps(s)
+    apply_power(s)
+
+
+def next_wallpaper(s):
+    """Wallpaper rotation: move on to the next picture in the list."""
+    values = [v for v, _, _ in list_wallpapers()]
+    if not values:
+        return
+    i = values.index(s["wallpaper"]) if s["wallpaper"] in values else -1
+    s["wallpaper"] = values[(i + 1) % len(values)]
+    save_json(CONF_FILE, s)
+    apply_wallpaper(s)
+
+
+def auto_tick():
+    """Run every minute by gos-session: automatic dark mode and wallpaper rotation."""
+    s = load_settings()
+    state = load_json(STATE_FILE, {})
+    if s["appearance"] == "auto" and state.get("dark") != is_dark(s):
+        apply_appearance(s)
+        apply_effects(s)
+        state = load_json(STATE_FILE, {})
+    every = int(s.get("wallpaper_rotate", 0))
+    if every > 0:
+        now = datetime.datetime.now().timestamp()
+        last = state.get("wallpaper_changed", 0)
+        if now - last >= every * 60:
+            if last:
+                next_wallpaper(s)
+            state["wallpaper_changed"] = now
+            save_json(STATE_FILE, state)
+
+
+def software_update():
+    run(["xfce4-terminal", "--title=Software Update", "-x", "sh", "-c",
+         "echo 'Checking for updates…'; sudo apt update && sudo apt full-upgrade; "
+         "echo; echo 'Done. Press Enter to close.'; read x"], wait=False)
+
+
+# --------------------------------------------------------------------------- hardware info
+def about_info():
+    info = {}
+    osr = {}
+    try:
+        with open("/etc/os-release") as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                osr[k] = v.strip('"')
+    except OSError:
+        pass
+    info["System"] = osr.get("PRETTY_NAME", "GOS")
+    cpu = ""
+    try:
+        with open("/proc/cpuinfo") as f:
+            for line in f:
+                if line.startswith("model name"):
+                    cpu = line.split(":", 1)[1].strip()
+                    break
+        cores = os.cpu_count() or 1
+        info["Processor"] = "%s (%d threads)" % (cpu or "Unknown", cores)
+    except OSError:
+        info["Processor"] = "Unknown"
+    try:
+        with open("/proc/meminfo") as f:
+            kb = int(f.readline().split()[1])
+        info["Memory"] = "%.1f GB" % (kb / 1024 / 1024)
+    except (OSError, ValueError, IndexError):
+        pass
+    gpu = [l.split(": ", 1)[-1] for l in run(["lspci"]).splitlines() if "VGA" in l or "3D controller" in l]
+    if gpu:
+        info["Graphics"] = gpu[0]
+    try:
+        st = os.statvfs("/")
+        info["Storage"] = "%.0f GB available of %.0f GB" % (st.f_bavail * st.f_frsize / 1e9, st.f_blocks * st.f_frsize / 1e9)
+    except OSError:
+        pass
+    info["Kernel"] = os.uname().release
+    return info
+
+
+# =========================================================================== the GUI
+def main_gui(page):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import Gtk, Gdk, GdkPixbuf, GLib
+
+    CSS = b"""
+    .gos-sidebar { background-color: alpha(@theme_fg_color, 0.035); }
+    .gos-sidebar row { border-radius: 8px; margin: 1px 8px; padding: 6px 8px; }
+    .gos-sidebar row:selected { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }
+    .gos-title { font-size: 20px; font-weight: 700; }
+    .gos-group { background-color: alpha(@theme_fg_color, 0.045); border-radius: 12px; border: 1px solid alpha(@theme_fg_color, 0.07); }
+    .gos-group-title { font-weight: 600; opacity: 0.7; margin-left: 6px; }
+    .gos-row { padding: 10px 14px; }
+    .gos-sep { background-color: alpha(@theme_fg_color, 0.08); min-height: 1px; margin: 0 14px; }
+    .gos-hint { opacity: 0.6; font-size: 12px; }
+    .gos-swatch { border-radius: 99px; min-width: 26px; min-height: 26px; padding: 0; border: 2px solid transparent; }
+    .gos-swatch.selected { border-color: @theme_fg_color; }
+    .gos-card { border-radius: 12px; padding: 6px; border: 2px solid transparent; background: transparent; }
+    .gos-card.selected { border-color: @theme_selected_bg_color; }
+    .gos-thumb { border-radius: 10px; }
+    """
+
+    class SettingsWindow(Gtk.Window):
+        def __init__(self, start_page):
+            Gtk.Window.__init__(self, title="Settings")
+            self.set_default_size(900, 640)
+            self.set_icon_name("preferences-system")
+            self.s = load_settings()
+            if self.s.get("low_end") is None:
+                self.s["low_end"] = detect_low_end()
+            self.dependents = []  # widgets disabled in low-end mode
+
+            prov = Gtk.CssProvider()
+            prov.load_from_data(CSS)
+            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+            hb = Gtk.HeaderBar(show_close_button=True, title="Settings")
+            self.set_titlebar(hb)
+
+            paned = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            self.add(paned)
+            side = Gtk.ListBox()
+            side.get_style_context().add_class("gos-sidebar")
+            side.set_size_request(220, -1)
+            paned.pack_start(side, False, False, 0)
+            self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=150)
+            paned.pack_start(self.stack, True, True, 0)
+
+            pages = [
+                ("appearance", "Appearance", "preferences-desktop-theme", self.page_appearance),
+                ("wallpaper", "Wallpaper", "preferences-desktop-wallpaper", self.page_wallpaper),
+                ("dock", "Dock & Menu Bar", "user-desktop", self.page_dock),
+                ("windows", "Windows", "preferences-system-windows", self.page_windows),
+                ("effects", "Effects & Performance", "applications-graphics", self.page_effects),
+                ("display", "Display & Text", "preferences-desktop-font", self.page_display),
+                ("power", "Lock Screen & Power", "system-shutdown", self.page_power),
+                ("devices", "Network & Devices", "network-wireless", self.page_devices),
+                ("apps", "Default Apps", "applications-other", self.page_apps),
+                ("keyboard", "Keyboard Shortcuts", "preferences-desktop-keyboard", self.page_keyboard),
+                ("about", "About This PC", "help-about", self.page_about),
+            ]
+            self.rows = {}
+            for pid, label, icon, builder in pages:
+                row = Gtk.ListBoxRow()
+                b = Gtk.Box(spacing=10)
+                b.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR), False, False, 0)
+                b.pack_start(Gtk.Label(label=label, xalign=0), True, True, 0)
+                row.add(b)
+                row.page_id = pid
+                side.add(row)
+                self.rows[pid] = row
+                sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+                inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin=28)
+                inner.pack_start(Gtk.Label(label=label, xalign=0, name="title"), False, False, 0)
+                inner.get_children()[0].get_style_context().add_class("gos-title")
+                builder(inner)
+                sw.add(inner)
+                self.stack.add_named(sw, pid)
+            side.connect("row-selected", lambda lb, r: r and self.stack.set_visible_child_name(r.page_id))
+            side.select_row(self.rows.get(start_page, self.rows["appearance"]))
+            self.update_dependents()
+
+        # ---------------------------------------------------------------- helpers
+        def save(self, key, value, applier):
+            self.s[key] = value
+            save_json(CONF_FILE, self.s)
+            GLib.idle_add(lambda: (applier(self.s), False)[1])
+
+        def group(self, parent, title=None):
+            if title:
+                l = Gtk.Label(label=title, xalign=0)
+                l.get_style_context().add_class("gos-group-title")
+                parent.pack_start(l, False, False, 0)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            box.get_style_context().add_class("gos-group")
+            parent.pack_start(box, False, False, 0)
+            return box
+
+        def row(self, group, title, widget, hint=None, dependent=False):
+            if group.get_children():
+                sep = Gtk.Box()
+                sep.get_style_context().add_class("gos-sep")
+                group.pack_start(sep, False, False, 0)
+            r = Gtk.Box(spacing=12)
+            r.get_style_context().add_class("gos-row")
+            texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            texts.pack_start(Gtk.Label(label=title, xalign=0), False, False, 0)
+            if hint:
+                h = Gtk.Label(label=hint, xalign=0, wrap=True, max_width_chars=60)
+                h.get_style_context().add_class("gos-hint")
+                texts.pack_start(h, False, False, 0)
+            r.pack_start(texts, True, True, 0)
+            widget.set_valign(Gtk.Align.CENTER)
+            r.pack_end(widget, False, False, 0)
+            group.pack_start(r, False, False, 0)
+            if dependent:
+                self.dependents.append(r)
+            return r
+
+        def switch(self, key, applier):
+            sw = Gtk.Switch(active=bool(self.s[key]))
+            sw.connect("notify::active", lambda w, p: self.save(key, w.get_active(), applier))
+            return sw
+
+        def combo(self, key, options, applier, cast=str):
+            c = Gtk.ComboBoxText()
+            for val, label in options:
+                c.append(str(val), label)
+            c.set_active_id(str(self.s[key]))
+            c.connect("changed", lambda w: self.save(key, cast(w.get_active_id()), applier))
+            return c
+
+        def slider(self, key, lo, hi, step, applier, width=220):
+            sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, step)
+            sc.set_value(self.s[key])
+            sc.set_size_request(width, -1)
+            sc.set_draw_value(True)
+            sc.set_value_pos(Gtk.PositionType.RIGHT)
+            sc.connect("value-changed", lambda w: self.save(key, int(w.get_value()), applier))
+            return sc
+
+        def update_dependents(self):
+            for w in self.dependents:
+                w.set_sensitive(not self.s["low_end"])
+
+        # ---------------------------------------------------------------- pages
+        def page_appearance(self, box):
+            g = self.group(box, "Appearance")
+            cards = Gtk.Box(spacing=16, margin=14, halign=Gtk.Align.START)
+            self.mode_cards = {}
+            for mode, label in (("light", "Light"), ("dark", "Dark"), ("auto", "Auto")):
+                btn = Gtk.Button()
+                btn.get_style_context().add_class("gos-card")
+                v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                da = Gtk.DrawingArea()
+                da.set_size_request(150, 96)
+                da.connect("draw", self.draw_mode_preview, mode)
+                v.pack_start(da, False, False, 0)
+                v.pack_start(Gtk.Label(label=label), False, False, 0)
+                btn.add(v)
+                btn.connect("clicked", self.on_mode, mode)
+                cards.pack_start(btn, False, False, 0)
+                self.mode_cards[mode] = btn
+            g.pack_start(cards, False, False, 0)
+            self.refresh_mode_cards()
+            hint = Gtk.Label(label="Auto switches between Light and Dark on the schedule below.", xalign=0, margin_start=18, margin_bottom=12)
+            hint.get_style_context().add_class("gos-hint")
+            g.pack_start(hint, False, False, 0)
+
+            g2 = self.group(box, "Accent color")
+            sw_box = Gtk.Box(spacing=10)
+            self.swatches = {}
+            for aid, label, col in ACCENTS:
+                b = Gtk.Button(tooltip_text=label)
+                b.get_style_context().add_class("gos-swatch")
+                p = Gtk.CssProvider()
+                p.load_from_data(("button { background: %s; box-shadow: none; }" % col).encode())
+                b.get_style_context().add_provider(p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+                b.connect("clicked", self.on_accent, aid)
+                sw_box.pack_start(b, False, False, 0)
+                self.swatches[aid] = b
+            self.row(g2, "Accent color", sw_box, "Used for buttons, selections and highlights.")
+            self.refresh_swatches()
+
+            g3 = self.group(box, "Automatic dark mode")
+            hours = [(h, datetime.time(h).strftime("%-I %p")) for h in range(24)]
+            self.row(g3, "Dark from", self.combo("dark_from", hours, apply_appearance, cast=int),
+                     "Used when Appearance is set to Auto.")
+            self.row(g3, "Light from", self.combo("dark_to", hours, apply_appearance, cast=int))
+
+        def draw_mode_preview(self, widget, cr, mode):
+            w, h = widget.get_allocated_width(), widget.get_allocated_height()
+
+            def rr(x, y, ww, hh, r):
+                import math
+                cr.new_sub_path()
+                cr.arc(x + ww - r, y + r, r, -math.pi / 2, 0)
+                cr.arc(x + ww - r, y + hh - r, r, 0, math.pi / 2)
+                cr.arc(x + r, y + hh - r, r, math.pi / 2, math.pi)
+                cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+                cr.close_path()
+
+            halves = [(0, w, mode == "dark")] if mode != "auto" else [(0, w / 2, False), (w / 2, w / 2, True)]
+            for x0, ww, dark in halves:
+                cr.save()
+                cr.rectangle(x0, 0, ww, h)
+                cr.clip()
+                rr(0, 0, w, h, 10)
+                cr.set_source_rgb(*((0.16, 0.14, 0.32) if dark else (0.80, 0.88, 1.0)))
+                cr.fill()
+                rr(14, 18, w - 40, h - 30, 6)
+                cr.set_source_rgb(*((0.17, 0.17, 0.19) if dark else (0.98, 0.98, 0.99)))
+                cr.fill()
+                cr.rectangle(14, 26, w - 40, 1)
+                cr.set_source_rgba(0.5, 0.5, 0.5, 0.3)
+                cr.fill()
+                for i, col in enumerate(((1, 0.37, 0.34), (1, 0.74, 0.18), (0.16, 0.79, 0.25))):
+                    cr.arc(22 + i * 8, 22, 2.5, 0, 6.3)
+                    cr.set_source_rgb(*col)
+                    cr.fill()
+                accent = dict((a, c) for a, _, c in ACCENTS).get(self.s["accent"], "#0A84FF")
+                cr.set_source_rgb(int(accent[1:3], 16) / 255, int(accent[3:5], 16) / 255, int(accent[5:7], 16) / 255)
+                rr(24, 40, 46, 9, 4)
+                cr.fill()
+                cr.set_source_rgba(0.5, 0.5, 0.5, 0.35)
+                rr(24, 56, 80, 6, 3)
+                cr.fill()
+                rr(24, 66, 60, 6, 3)
+                cr.fill()
+                cr.restore()
+            return False
+
+        def refresh_mode_cards(self):
+            for m, b in self.mode_cards.items():
+                ctx = b.get_style_context()
+                (ctx.add_class if m == self.s["appearance"] else ctx.remove_class)("selected")
+
+        def refresh_swatches(self):
+            for a, b in self.swatches.items():
+                ctx = b.get_style_context()
+                (ctx.add_class if a == self.s["accent"] else ctx.remove_class)("selected")
+
+        def on_mode(self, btn, mode):
+            self.save("appearance", mode, lambda s: (apply_appearance(s), apply_effects(s)))
+            self.refresh_mode_cards()
+
+        def on_accent(self, btn, accent):
+            self.save("accent", accent, apply_appearance)
+            self.refresh_swatches()
+            for b in self.mode_cards.values():
+                b.queue_draw()
+
+        def page_wallpaper(self, box):
+            g = self.group(box, "Desktop picture")
+            self.row(g, "Dynamic wallpaper", self.switch("dynamic_wallpaper", apply_wallpaper),
+                     "Dynamic pictures change between their day and night versions with Light and Dark mode.")
+            add = Gtk.Button(label="Add Picture…")
+            add.connect("clicked", self.on_add_wallpaper)
+            self.row(g, "Your own pictures", add, "Pictures are copied to ~/Pictures/Wallpapers.")
+            self.row(g, "Change picture", self.combo("wallpaper_rotate",
+                     [(0, "Never"), (5, "Every 5 minutes"), (30, "Every 30 minutes"), (60, "Every hour"),
+                      (1440, "Every day")], lambda s: None, cast=int),
+                     "Goes through all the pictures below, one after another.")
+            self.flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4,
+                                    column_spacing=12, row_spacing=12, homogeneous=True)
+            box.pack_start(self.flow, False, False, 0)
+            self.fill_wallpapers()
+
+        def fill_wallpapers(self):
+            for c in self.flow.get_children():
+                self.flow.remove(c)
+            for value, path, label in list_wallpapers():
+                btn = Gtk.Button()
+                btn.get_style_context().add_class("gos-card")
+                if value == self.s["wallpaper"]:
+                    btn.get_style_context().add_class("selected")
+                v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                try:
+                    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 176, 110, False)
+                    img = Gtk.Image.new_from_pixbuf(pb)
+                except GLib.Error:
+                    img = Gtk.Image.new_from_icon_name("image-missing", Gtk.IconSize.DIALOG)
+                v.pack_start(img, False, False, 0)
+                v.pack_start(Gtk.Label(label=label, ellipsize=3, max_width_chars=22), False, False, 0)
+                btn.add(v)
+                btn.connect("clicked", self.on_wallpaper, value)
+                self.flow.add(btn)
+            self.flow.show_all()
+
+        def on_wallpaper(self, btn, value):
+            self.save("wallpaper", value, apply_wallpaper)
+            GLib.idle_add(lambda: (self.fill_wallpapers(), False)[1])
+
+        def on_add_wallpaper(self, btn):
+            dlg = Gtk.FileChooserDialog(title="Choose a picture", parent=self, action=Gtk.FileChooserAction.OPEN)
+            dlg.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Add", Gtk.ResponseType.OK)
+            flt = Gtk.FileFilter()
+            flt.set_name("Pictures")
+            flt.add_mime_type("image/*")
+            dlg.add_filter(flt)
+            if dlg.run() == Gtk.ResponseType.OK:
+                src = dlg.get_filename()
+                dst_dir = WALL_DIRS[1]
+                os.makedirs(dst_dir, exist_ok=True)
+                dst = os.path.join(dst_dir, os.path.basename(src))
+                try:
+                    if os.path.abspath(src) != os.path.abspath(dst):
+                        shutil.copy(src, dst)
+                    self.save("wallpaper", dst, apply_wallpaper)
+                except OSError:
+                    pass
+                self.fill_wallpapers()
+            dlg.destroy()
+
+        def page_dock(self, box):
+            g = self.group(box, "Dock")
+            self.row(g, "Size", self.slider("dock_size", 32, 80, 2, apply_dock))
+            self.row(g, "Magnification", self.switch("dock_magnify", apply_dock),
+                     "Icons grow as the pointer moves over them.", dependent=True)
+            self.row(g, "Magnification amount", self.slider("dock_zoom", 110, 200, 5, apply_dock), dependent=True)
+            self.row(g, "Position on screen", self.combo("dock_position",
+                     [("bottom", "Bottom"), ("left", "Left"), ("right", "Right")], apply_dock))
+            self.row(g, "Automatically hide and show the Dock", self.switch("dock_autohide", apply_dock))
+            g2 = self.group(box, "Menu bar")
+            self.row(g2, "Automatically hide the menu bar", self.switch("menubar_autohide", apply_menubar))
+            self.row(g2, "Show date", self.switch("clock_date", apply_menubar))
+            self.row(g2, "Use 24-hour clock", self.switch("clock_24h", apply_menubar))
+            self.row(g2, "Show seconds", self.switch("clock_seconds", apply_menubar))
+
+        def page_windows(self, box):
+            g = self.group(box, "Windows")
+            self.row(g, "Window buttons", self.combo("buttons_left",
+                     [(True, "Left (GOS style)"), (False, "Right")], apply_windows, cast=lambda v: v == "True"))
+            self.row(g, "Double-click a title bar to", self.combo("double_click",
+                     [("maximize", "Zoom"), ("hide", "Minimize"), ("shade", "Roll up"), ("none", "Do nothing")], apply_windows))
+            self.row(g, "Tile windows by dragging them to screen edges", self.switch("snap", apply_windows))
+            spin = Gtk.SpinButton.new_with_range(1, 8, 1)
+            spin.set_value(self.s["workspaces"])
+            spin.connect("value-changed", lambda w: self.save("workspaces", int(w.get_value()), apply_windows))
+            self.row(g, "Desktops (workspaces)", spin, "Switch with Ctrl+Left/Right.")
+            g2 = self.group(box, "App switcher")
+            self.row(g2, "Style", self.combo("switcher_style",
+                     [("icons", "App icons (like Cmd+Tab)"), ("list", "List with window titles")], apply_switcher),
+                     "Hold Super (or Alt) and press Tab to switch between open apps.")
+
+        def page_effects(self, box):
+            g = self.group(box, "Performance")
+            low = Gtk.Switch(active=bool(self.s["low_end"]))
+
+            def on_low(w, p):
+                self.s["low_end"] = w.get_active()
+                save_json(CONF_FILE, self.s)
+                self.update_dependents()
+                GLib.idle_add(lambda: (apply_effects(self.s), False)[1])
+            low.connect("notify::active", on_low)
+            self.row(g, "Low-end mode", low,
+                     "Turns off blur, animations and transparency so GOS runs smoothly on older or "
+                     "low-memory PCs. GOS turns this on automatically on PCs with less than 3 GB of RAM.")
+            g2 = self.group(box, "Visual effects")
+            self.row(g2, "Animations", self.switch("animations", apply_effects),
+                     "Windows zoom and fade when they open, close and minimize.", dependent=True)
+            self.row(g2, "Opening and closing apps", self.combo("open_animation",
+                     [("zoom", "Zoom"), ("fade", "Fade"), ("slide", "Slide"), ("none", "None")], apply_effects),
+                     dependent=True)
+            self.row(g2, "Minimize windows using", self.combo("minimize_animation",
+                     [("genie", "Genie (into the Dock)"), ("scale", "Scale"), ("fade", "Fade")], apply_effects),
+                     dependent=True)
+            self.row(g2, "Animation speed", self.combo("animation_speed",
+                     [("fast", "Fast"), ("normal", "Normal"), ("slow", "Relaxed")], apply_effects), dependent=True)
+            self.row(g2, "Blur (frosted glass)", self.switch("blur", apply_effects),
+                     "Blurs what is behind the menu bar, menus and Spotlight.", dependent=True)
+            self.row(g2, "Transparency", self.switch("transparency", apply_effects), dependent=True)
+            self.row(g2, "Window shadows", self.switch("shadows", apply_effects), dependent=True)
+            self.row(g2, "Window corner roundness", self.slider("corner_radius", 0, 20, 1, apply_effects), dependent=True)
+
+        def page_display(self, box):
+            g = self.group(box, "Text")
+            self.row(g, "Font", self.combo("font", FONTS, apply_display))
+            self.row(g, "Text size", self.slider("font_size", 8, 14, 1, apply_display))
+            g2 = self.group(box, "Display")
+            self.row(g2, "Interface scale", self.combo("scale",
+                     [(100, "100%"), (125, "125%"), (150, "150%"), (175, "175%"), (200, "200%")], apply_display, cast=int),
+                     "Larger scales make everything bigger on high-resolution screens. Log out to apply everywhere.")
+            self.row(g2, "Pointer size", self.combo("cursor_size",
+                     [(24, "Normal"), (32, "Large"), (48, "Extra large")], apply_display, cast=int))
+            btn = Gtk.Button(label="Resolution & Monitors…")
+            btn.connect("clicked", lambda b: run(["xfce4-display-settings"], wait=False))
+            self.row(g2, "Screen resolution", btn)
+
+        def page_power(self, box):
+            g = self.group(box, "When this PC is not in use")
+            self.row(g, "Turn display off after", self.combo("display_off",
+                     [(1, "1 minute"), (2, "2 minutes"), (5, "5 minutes"), (10, "10 minutes"),
+                      (15, "15 minutes"), (30, "30 minutes"), (60, "1 hour"), (0, "Never")], apply_power, cast=int))
+            self.row(g, "Put the computer to sleep after", self.combo("sleep_after",
+                     [(15, "15 minutes"), (30, "30 minutes"), (60, "1 hour"), (120, "2 hours"), (0, "Never")],
+                     apply_power, cast=int))
+            g2 = self.group(box, "Lock screen")
+            lock = Gtk.Switch(active=lock_enabled(self.s))
+            lock.connect("notify::active", lambda w, p: self.save("lock_screen", w.get_active(), apply_power))
+            self.row(g2, "Require password after sleep or when the display turns off", lock,
+                     "The lock screen shows the time and your wallpaper. "
+                     "Off in the live (USB) session, which has no password you know.")
+            b = Gtk.Button(label="Lock Now")
+            b.connect("clicked", lambda w: run(["gos-power", "lock"], wait=False))
+            self.row(g2, "Lock the screen now (Super+L)", b)
+            g3 = self.group(box, "Buttons")
+            self.row(g3, "When the power button is pressed", self.combo("power_button",
+                     [("ask", "Ask what to do"), ("sleep", "Sleep"), ("shutdown", "Shut down")], apply_power))
+            self.row(g3, "When the laptop lid is closed", self.combo("lid_close",
+                     [("sleep", "Sleep"), ("display", "Turn off the display"), ("nothing", "Do nothing")], apply_power))
+            g4 = self.group(box, "Power")
+            bb = Gtk.Box(spacing=8)
+            for label, act in (("Sleep", "sleep"), ("Restart…", "restart"), ("Shut Down…", "shutdown")):
+                btn = Gtk.Button(label=label)
+                btn.connect("clicked", lambda w, a=act: run(["gos-power", a], wait=False))
+                bb.pack_start(btn, False, False, 0)
+            self.row(g4, "This computer", bb)
+            btn = Gtk.Button(label="Battery & Power Details…")
+            btn.connect("clicked", lambda w: run(["xfce4-power-manager-settings"], wait=False))
+            self.row(g4, "More power options", btn)
+
+        def page_devices(self, box):
+            g = self.group(box)
+            for title, hint, label, cmd in (
+                ("Wi-Fi & Network", "Connect to wireless networks, VPN and wired connections.",
+                 "Open…", ["nm-connection-editor"]),
+                ("Bluetooth", "Pair headphones, mice, keyboards and phones.", "Open…", ["blueman-manager"]),
+                ("Sound", "Speakers, headphones, microphones and volume per app.", "Open…", ["pavucontrol"]),
+                ("Mouse & Touchpad", "Pointer speed, tap to click, natural scrolling.", "Open…", ["xfce4-mouse-settings"]),
+                ("Keyboard", "Keyboard layout, typing repeat and language.", "Open…", ["xfce4-keyboard-settings"]),
+                ("Displays", "Resolution, arrangement and refresh rate of your screens.", "Open…", ["xfce4-display-settings"]),
+                ("Removable drives", "What happens when you plug in a USB drive, camera or phone.", "Open…",
+                 ["thunar-volman-settings"]),
+            ):
+                if not have(cmd[0]):
+                    continue
+                btn = Gtk.Button(label=label)
+                btn.connect("clicked", lambda w, c=cmd: run(c, wait=False))
+                self.row(g, title, btn, hint)
+
+        def page_apps(self, box):
+            g = self.group(box, "Web")
+            self.row(g, "Default web browser", self.combo("browser",
+                     [("cove", "Cove"), ("firefox", "Firefox ESR")], apply_apps),
+                     "Cove is the GOS web browser. Firefox is there as a second browser.")
+            g2 = self.group(box, "Windows apps")
+            b1 = Gtk.Button(label="Open a Windows program…")
+            b1.connect("clicked", self.on_run_exe)
+            self.row(g2, "Run .exe and .msi files", b1,
+                     "GOS runs many Windows programs with Wine. Not every program works, "
+                     "especially games with anti-cheat and programs that need special drivers.")
+            b2 = Gtk.Button(label="Windows Compatibility…")
+            b2.connect("clicked", lambda b: run(["winecfg"], wait=False))
+            self.row(g2, "Compatibility settings", b2)
+            g3 = self.group(box, "Office")
+            b3 = Gtk.Button(label="Open LibreOffice")
+            b3.connect("clicked", lambda b: run(["libreoffice", "--nologo"], wait=False))
+            self.row(g3, "LibreOffice", b3, "Writer, Calc, Impress and Draw open Microsoft Office files.")
+
+        def on_run_exe(self, btn):
+            dlg = Gtk.FileChooserDialog(title="Choose a Windows program", parent=self, action=Gtk.FileChooserAction.OPEN)
+            dlg.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Open", Gtk.ResponseType.OK)
+            flt = Gtk.FileFilter()
+            flt.set_name("Windows programs")
+            for p in ("*.exe", "*.EXE", "*.msi", "*.MSI"):
+                flt.add_pattern(p)
+            dlg.add_filter(flt)
+            if dlg.run() == Gtk.ResponseType.OK:
+                f = dlg.get_filename()
+                run(["wine", "msiexec", "/i", f] if f.lower().endswith(".msi") else ["wine", f], wait=False)
+            dlg.destroy()
+
+        def page_keyboard(self, box):
+            g = self.group(box, "Shortcuts (Super is the Windows / Command key)")
+            for keys, what in (
+                ("Super + Space", "Spotlight search"), ("Super + A  or  F4", "Launchpad (all apps)"),
+                ("Super + B", "Open Cove"), ("Super + E", "Open Files"), ("Super + T", "Open Terminal"),
+                ("Super + ,", "Open Settings"), ("Super + L", "Lock screen"),
+                ("Super + Tab  or  Alt + Tab", "Switch between apps"),
+                ("Super + Q  or  Alt + F4", "Close window"), ("Super + M", "Minimize window"),
+                ("Super + Up / Left / Right", "Zoom or tile window"), ("Super + D", "Show desktop"),
+                ("Ctrl + Left / Right", "Switch desktop"),
+                ("Super + Shift + 3", "Screenshot of the whole screen"),
+                ("Super + Shift + 4", "Screenshot of an area"),
+                ("Ctrl + Alt + Delete", "Sleep, restart or shut down"),
+                ("Ctrl + Shift + Esc", "Activity monitor (force quit)"),
+            ):
+                l = Gtk.Label(label=keys)
+                l.get_style_context().add_class("gos-hint")
+                self.row(g, what, l)
+            btn = Gtk.Button(label="Customize Shortcuts…")
+            btn.connect("clicked", lambda b: run(["xfce4-keyboard-settings"], wait=False))
+            box.pack_start(btn, False, False, 0)
+            btn.set_halign(Gtk.Align.START)
+
+        def page_about(self, box):
+            top = Gtk.Box(spacing=20)
+            logo = "/usr/share/gos/logo/gos-logo.svg"
+            try:
+                top.pack_start(Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(logo, 96, 96)), False, False, 0)
+            except GLib.Error:
+                pass
+            v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
+            t = Gtk.Label(label="GOS", xalign=0)
+            t.get_style_context().add_class("gos-title")
+            v.pack_start(t, False, False, 0)
+            v.pack_start(Gtk.Label(label="Version 1.0 “Aurora”", xalign=0), False, False, 0)
+            top.pack_start(v, False, False, 0)
+            box.pack_start(top, False, False, 0)
+            g = self.group(box)
+            for k, val in about_info().items():
+                l = Gtk.Label(label=val, selectable=True, wrap=True, max_width_chars=50, xalign=1)
+                self.row(g, k, l)
+            bb = Gtk.Box(spacing=8)
+            up = Gtk.Button(label="Software Update…")
+            up.connect("clicked", lambda b: software_update())
+            bb.pack_start(up, False, False, 0)
+            intro = Gtk.Button(label="Watch the GOS Intro")
+            intro.connect("clicked", lambda b: run(["gos-intro"], wait=False))
+            bb.pack_start(intro, False, False, 0)
+            sysmon = Gtk.Button(label="Activity Monitor")
+            sysmon.connect("clicked", lambda b: run(["xfce4-taskmanager"], wait=False))
+            bb.pack_start(sysmon, False, False, 0)
+            box.pack_start(bb, False, False, 0)
+
+    win = SettingsWindow(page)
+    win.connect("destroy", Gtk.main_quit)
+    win.show_all()
+    Gtk.main()
+
+
+def main(argv):
+    if "--apply" in argv:
+        apply_all(load_settings())
+        return 0
+    if "--auto-tick" in argv:
+        auto_tick()
+        return 0
+    if "--update" in argv:
+        software_update()
+        return 0
+    page = "appearance"
+    if "--page" in argv:
+        i = argv.index("--page")
+        if i + 1 < len(argv):
+            page = argv[i + 1]
+    main_gui(page)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

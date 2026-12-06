@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Shut Down
+Comment=Sleep, restart or shut down this computer
+Exec=gos-power menu
+Icon=system-shutdown
+Terminal=false
+Categories=System;
+Keywords=power;shutdown;restart;reboot;sleep;suspend;logout;lock;

@@ -1,0 +1,46 @@
+desktop-image: "../splash.png"
+title-text: ""
+message-font: "Unifont Regular 16"
+terminal-font: "Unifont Regular 16"
+
++ label {
+        top = 100%-50
+        left = 0
+        width = 100%
+        height = 20
+        text = "@KEYMAP_SHORT@"
+        align = "center"
+        color = "#AEB8D6"
+	font = "Unifont Regular 16"
+}
+
++ boot_menu {
+        left = 25%
+        width = 50%
+        top = 42%
+        height = 48%-80
+        item_color = "#AEB8D6"
+	item_font = "Unifont Regular 16"
+        selected_item_color= "#ffffff"
+	selected_item_font = "Unifont Regular 16"
+        item_height = 20
+        item_padding = 4
+        item_spacing = 6
+	icon_width = 0
+	icon_heigh = 0
+	item_icon_space = 0
+}
+
++ progress_bar {
+        id = "__timeout__"
+        left = 25%
+        top = 100%-80
+        height = 16
+        width = 50%
+        font = "Unifont Regular 16"
+        text_color = "#FFFFFF"
+        fg_color = "#7B6CFF"
+        bg_color = "#121A45"
+        border_color = "#4FD1FF"
+        text = "@TIMEOUT_NOTIFICATION_LONG@"
+}

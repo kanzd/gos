@@ -1,0 +1,4 @@
+#!/bin/sh
+# GOS Launchpad - a full-screen grid of every app: F4 or Super+A.
+pkill -x rofi && exit 0
+exec rofi -show drun -show-icons -theme /usr/share/gos/rofi/launchpad.rasi

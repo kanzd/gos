@@ -1,0 +1,13 @@
+#!/bin/sh
+# GOS: rename the boot menu entries (runs in the binary/ tree after the menus are generated).
+set -e
+for f in boot/grub/grub.cfg isolinux/*.cfg; do
+    [ -f "$f" ] || continue
+    sed -i -e 's/Live system (autodetect)/Start GOS (autodetect)/g' \
+           -e 's/Live system (\([^)]*\) fail-safe mode)/Start GOS (safe graphics)/g' \
+           -e 's/Live system (\([^)]*\))/Start GOS/g' \
+           -e 's/Live system, kernel/GOS, kernel/g' \
+           -e 's/^menu title Boot menu/menu title GOS 1.0/' \
+           -e 's/Live Boot Menu with GRUB/GOS/' "$f"
+done
+echo "GOS: boot menu entries renamed"

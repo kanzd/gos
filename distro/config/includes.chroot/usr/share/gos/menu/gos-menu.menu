@@ -1,0 +1,24 @@
+<!DOCTYPE Menu PUBLIC "-//freedesktop//DTD Menu 1.0//EN"
+ "http://www.freedesktop.org/standards/menu-spec/menu-1.0.dtd">
+<!-- The G menu in the top-left corner of the menu bar (like the Apple menu). -->
+<Menu>
+  <Name>GOS</Name>
+  <AppDir>/usr/share/gos/menu/items</AppDir>
+  <Include><All/></Include>
+  <Layout>
+    <Filename>10-about.desktop</Filename>
+    <Separator/>
+    <Filename>20-settings.desktop</Filename>
+    <Filename>21-launchpad.desktop</Filename>
+    <Filename>22-update.desktop</Filename>
+    <Separator/>
+    <Filename>30-forcequit.desktop</Filename>
+    <Separator/>
+    <Filename>40-sleep.desktop</Filename>
+    <Filename>41-restart.desktop</Filename>
+    <Filename>42-shutdown.desktop</Filename>
+    <Separator/>
+    <Filename>50-lock.desktop</Filename>
+    <Filename>51-logout.desktop</Filename>
+  </Layout>
+</Menu>

@@ -1,0 +1,14 @@
+{
+  "id": "hello-gos",
+  "name": "Hello GOS",
+  "version": "1.0.0",
+  "summary": "A tiny example app showing the GOS design guidelines",
+  "author": "The GOS Project",
+  "license": "MIT",
+  "category": "Utility",
+  "depends": ["python3-gi", "gir1.2-gtk-3.0"],
+  "install": {
+    "hello-gos.py": "/usr/bin/hello-gos",
+    "hello-gos.desktop": "/usr/share/applications/hello-gos.desktop"
+  }
+}

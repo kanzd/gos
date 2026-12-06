@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="320" viewBox="0 0 960 320">
+  <defs>
+    <linearGradient id="bg" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#1B2A6B"/><stop offset="0.55" stop-color="#121A45"/><stop offset="1" stop-color="#0B0F2A"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4FD1FF"/><stop offset="0.5" stop-color="#7B6CFF"/><stop offset="1" stop-color="#FF5FA8"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(20,40) scale(0.46875)">
+    <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+    <path d="M362.7 181.3 A132 132 0 1 0 388 262 L 278 262" fill="none" stroke="url(#ring)" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="408" cy="122" r="21" fill="#FFFFFF"/>
+  </g>
+  <text x="310" y="210" font-family="Inter, Noto Sans, sans-serif" font-size="160" font-weight="700" fill="#FFFFFF" letter-spacing="-2">GOS</text>
+</svg>

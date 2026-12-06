@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=About This PC
+Exec=gos-settings --page about
+Icon=help-about
+Terminal=false

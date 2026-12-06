@@ -1,0 +1,108 @@
+#!/bin/sh
+# GOS launcher for the Cove browser.
+#
+# Cove is an Electron app. GOS installs its Linux package, built from Cove's
+# source (/opt/Cove). Images built without it run Cove natively (Linux Electron +
+# Cove's own app code, in /opt/gos/cove/native). If the image was built
+# without the Linux runtime it runs the Windows build through Wine instead
+# (/opt/gos/cove/app). If Cove cannot run at all, GOS opens Firefox so the
+# user is never left without a browser.
+#
+#   gos-cove [URL]       open Cove
+#   gos-cove --prepare   Wine builds only: create the Wine prefix silently
+
+D=/opt/gos/cove
+MODE=$(cat "$D/mode" 2>/dev/null)
+
+fallback() {
+    if command -v firefox-esr >/dev/null; then
+        notify-send -i dialog-information "Cove is not available" "Opening Firefox instead." 2>/dev/null
+        exec firefox-esr "$@"
+    fi
+    zenity --error --text="Cove could not be started and no other browser is installed." 2>/dev/null
+    exit 1
+}
+
+# ------------------------------------------------------------------ native
+# "deb": Cove's own Linux package (built from its source); "native": Cove's app
+# from the Windows installer on the Linux build of Electron.
+BIN=""
+[ "$MODE" = deb ] && BIN=$(cat "$D/bin" 2>/dev/null)
+[ "$MODE" = native ] && BIN="$D/native/cove"
+if [ -n "$BIN" ] && [ -x "$BIN" ]; then
+    [ "$1" = "--prepare" ] && exit 0
+    FLAGS=""
+    # Chromium's sandbox needs either user namespaces or the setuid helper; if
+    # neither works on this kernel, run without it rather than not at all.
+    SANDBOX="$(dirname "$BIN")/chrome-sandbox"
+    if [ ! -u "$SANDBOX" ] && [ "$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo 1)" = 0 ]; then
+        FLAGS="--no-sandbox"
+    fi
+    # Old or virtual GPUs: let Chromium fall back to software rendering quietly.
+    if grep -qs '"low_end": true' "$HOME/.config/gos/settings.json"; then
+        FLAGS="$FLAGS --disable-gpu-compositing --renderer-process-limit=4"
+    fi
+    LOG="$HOME/.cache/gos/cove.log"
+    mkdir -p "$(dirname "$LOG")"
+    start=$(date +%s)
+    # shellcheck disable=SC2086
+    "$BIN" $FLAGS "$@" >"$LOG" 2>&1
+    rc=$?
+    # A crash within a few seconds of starting means Cove cannot run here.
+    if [ $rc -ne 0 ] && [ $(( $(date +%s) - start )) -lt 8 ]; then
+        fallback "$@"
+    fi
+    exit $rc
+fi
+
+# ------------------------------------------------------------------ Wine
+APP=$D/app/Cove.exe
+export WINEPREFIX="$HOME/.local/share/gos/cove"
+export WINEDEBUG=-all
+export WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"   # no Mono/Gecko prompts, no stray menu entries
+LOCK="$WINEPREFIX.preparing"
+
+prefix_ready() { [ -f "$WINEPREFIX/system.reg" ] && [ ! -e "$LOCK" ]; }
+
+prepare_prefix() {
+    mkdir -p "$(dirname "$WINEPREFIX")"
+    if [ -e "$LOCK" ]; then
+        # Another gos-cove is preparing it: wait for that one (give up on a stale lock).
+        n=0; while [ -e "$LOCK" ] && [ $n -lt 900 ]; do sleep 1; n=$((n + 1)); done
+        rm -f "$LOCK"
+        return 0
+    fi
+    touch "$LOCK"
+    # Without a display Wine sets the prefix up silently (no "configuration is
+    # being updated" window).
+    env -u DISPLAY -u WAYLAND_DISPLAY wineboot -i >/dev/null 2>&1
+    wineserver -w 2>/dev/null
+    rm -f "$LOCK"
+}
+
+if [ "$1" = "--prepare" ]; then
+    [ -f "$APP" ] || exit 0
+    # Background job at login: lowest CPU and disk priority so the desktop stays responsive.
+    renice -n 19 $$ >/dev/null 2>&1; ionice -c 3 -p $$ >/dev/null 2>&1
+    prefix_ready || prepare_prefix
+    exit 0
+fi
+
+[ -f "$APP" ] && command -v wine >/dev/null || fallback "$@"
+
+if ! prefix_ready; then
+    # The progress loop watches a marker file, not the PID: a finished child stays
+    # a zombie (so "kill -0" still succeeds) until this shell reaps it, and this
+    # shell is busy waiting for the progress window - that would never close.
+    DONE=$(mktemp "${TMPDIR:-/tmp}/gos-cove.XXXXXX"); rm -f "$DONE"
+    ( prepare_prefix; touch "$DONE" ) &
+    ( while [ ! -e "$DONE" ]; do echo "# Getting Cove ready for its first start…"; sleep 1; done; echo 100 ) |
+        zenity --progress --pulsate --auto-close --no-cancel --title="Cove" \
+               --text="Getting Cove ready for its first start…" 2>/dev/null
+    wait
+    rm -f "$DONE"
+    prefix_ready || fallback "$@"
+fi
+
+# Chromium-based apps need their sandbox disabled under Wine.
+exec wine "$APP" --no-sandbox --disable-gpu-sandbox "$@"

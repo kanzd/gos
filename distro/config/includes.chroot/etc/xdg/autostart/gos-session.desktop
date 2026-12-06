@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=GOS Session
+Comment=Applies GOS appearance settings and starts the dock
+Exec=gos-session
+OnlyShowIn=XFCE;
+X-XFCE-Autostart-Override=true
+NoDisplay=true

@@ -1,0 +1,39 @@
+#!/bin/sh
+# GOS: macOS-style theme, icons and cursors (WhiteSur, open source by vinceliuice).
+# The WhiteSur installers are interactive by default; --silent-mode and
+# </dev/null keep them from waiting for a terminal during the image build.
+set -e
+# live-build runs hooks with an empty environment; WhiteSur needs to know the user.
+export USER=root LOGNAME=root HOME=/root
+WORK=/var/tmp/gos-themes
+rm -rf "$WORK"; mkdir -p "$WORK"; cd "$WORK"
+
+GTK_REPO=${GOS_GTK_THEME_REPO:-https://github.com/vinceliuice/WhiteSur-gtk-theme.git}
+ICON_REPO=${GOS_ICON_THEME_REPO:-https://github.com/vinceliuice/WhiteSur-icon-theme.git}
+CURSOR_REPO=${GOS_CURSOR_REPO:-https://github.com/vinceliuice/WhiteSur-cursors.git}
+
+git clone -q --depth 1 "$GTK_REPO" gtk
+git clone -q --depth 1 "$ICON_REPO" icons
+git clone -q --depth 1 "$CURSOR_REPO" cursors
+
+# GTK2/3/4 + xfwm4 themes, light & dark, every accent color (for the accent picker).
+echo "GOS: installing WhiteSur GTK themes"
+( cd gtk && env -u TERM ./install.sh --silent-mode -d /usr/share/themes -t all -o normal < /dev/null )
+
+echo "GOS: installing WhiteSur icons"
+( cd icons && env -u TERM ./install.sh -d /usr/share/icons < /dev/null )
+
+echo "GOS: installing WhiteSur cursors"
+rm -rf /usr/share/icons/WhiteSur-cursors
+cp -r cursors/dist /usr/share/icons/WhiteSur-cursors
+
+test -d /usr/share/themes/WhiteSur-Light
+test -d /usr/share/themes/WhiteSur-Dark
+test -d /usr/share/icons/WhiteSur
+ls /usr/share/themes | grep WhiteSur > /usr/share/gos/themes.txt
+echo "GOS: installed $(wc -l < /usr/share/gos/themes.txt) WhiteSur themes"
+
+cd /; rm -rf "$WORK"
+for d in /usr/share/icons/WhiteSur*; do
+    [ -f "$d/index.theme" ] && gtk-update-icon-cache -f -q "$d" || true
+done

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Hello GOS
+Comment=A tiny example app
+Exec=hello-gos
+Icon=gos-logo
+Categories=Utility;GTK;

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=GOS Intro
+Comment=Watch the welcome film
+Exec=gos-intro
+Icon=gos-logo
+Terminal=false
+Categories=System;

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Launchpad
+Exec=gos-launchpad
+Icon=view-app-grid
+Terminal=false

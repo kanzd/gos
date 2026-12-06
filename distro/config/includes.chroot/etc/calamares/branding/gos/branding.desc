@@ -1,0 +1,38 @@
+---
+componentName: gos
+
+welcomeStyleCalamares: false
+welcomeExpandingLogo: true
+windowExpanding: normal
+windowSize: 920px,640px
+windowPlacement: center
+sidebar: widget
+navigation: widget
+
+strings:
+    productName:         "GOS"
+    shortProductName:    "GOS"
+    version:             "1.0"
+    shortVersion:        "1.0"
+    versionedName:       "GOS 1.0 Aurora"
+    shortVersionedName:  "GOS 1.0"
+    bootloaderEntryName: "GOS"
+    productUrl:          ""
+    supportUrl:          ""
+    knownIssuesUrl:      ""
+    releaseNotesUrl:     ""
+    donateUrl:           ""
+
+images:
+    productLogo:         "logo.png"
+    productIcon:         "logo.png"
+    productWelcome:      "welcome.png"
+
+slideshow:               "show.qml"
+slideshowAPI:            2
+
+style:
+   SidebarBackground:        "#1D1D1F"
+   SidebarText:              "#F5F5F7"
+   SidebarTextCurrent:       "#FFFFFF"
+   SidebarBackgroundCurrent: "#0A84FF"

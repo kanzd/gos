@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Spotlight
+Comment=Search apps and files (Super+Space)
+Exec=gos-spotlight
+Icon=system-search
+Categories=Utility;

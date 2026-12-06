@@ -1,0 +1,22 @@
+#!/bin/sh
+# GOS session start-up (run from XDG autostart at every login).
+# Applies the user's GOS Settings, then starts the dock and the compositor.
+
+gos-settings --apply
+
+if [ "$(cat /usr/share/gos/dock-backend 2>/dev/null)" = "plank" ] && command -v plank >/dev/null; then
+    pgrep -u "$USER" -x plank >/dev/null || plank &
+fi
+
+# Prepare Cove in the background on first login so it opens instantly later.
+# Not in the live (USB/DVD) session: there every written file lives in RAM, and
+# Cove's Wine setup (only used if Cove is not native) would take about 1 GB of it.
+if ! grep -qw 'boot=live' /proc/cmdline; then
+    gos-cove --prepare >/dev/null 2>&1 &
+fi
+
+# Automatic light/dark appearance and wallpaper rotation: check every minute.
+( while sleep 60; do gos-settings --auto-tick; done ) &
+
+# Welcome film, once, on the first login after installing GOS.
+gos-intro --first >/dev/null 2>&1 &

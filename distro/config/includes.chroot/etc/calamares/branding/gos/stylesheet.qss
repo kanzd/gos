@@ -1,0 +1,32 @@
+/* GOS installer look: macOS-like sidebar, rounded controls, blue primary button. */
+QWidget { font-family: "Inter"; font-size: 10pt; }
+
+#sidebarApp, #sidebarMenuApp { background-color: #1D1D1F; }
+#sidebarApp QLabel, #sidebarApp QListView { color: #F5F5F7; }
+#sidebarApp QPushButton, #sidebarApp QToolButton {
+    color: #F5F5F7; background: transparent; border: none; padding: 6px 10px;
+}
+#sidebarApp QPushButton:hover, #sidebarApp QToolButton:hover {
+    background: rgba(255, 255, 255, 0.10); border-radius: 6px;
+}
+
+QPushButton {
+    padding: 6px 16px; border-radius: 7px; border: 1px solid #C7C7CC;
+    background: #FFFFFF; color: #1D1D1F; min-height: 18px;
+}
+QPushButton:hover { background: #F2F2F7; }
+QPushButton:disabled { color: #A1A1A6; background: #F5F5F7; border-color: #E5E5EA; }
+#view-button-next, #view-button-install {
+    background: #0A84FF; border-color: #0A84FF; color: #FFFFFF; font-weight: 600;
+}
+#view-button-next:hover { background: #0070E0; }
+#view-button-next:disabled { background: #9CC9FF; border-color: #9CC9FF; color: #FFFFFF; }
+
+QLineEdit, QComboBox, QSpinBox {
+    padding: 5px 8px; border-radius: 7px; border: 1px solid #C7C7CC; background: #FFFFFF;
+    selection-background-color: #0A84FF;
+}
+QLineEdit:focus, QComboBox:focus { border: 2px solid #0A84FF; }
+QCheckBox::indicator:checked, QRadioButton::indicator:checked { background: #0A84FF; }
+QProgressBar { border: none; border-radius: 4px; background: #E5E5EA; height: 8px; text-align: center; }
+QProgressBar::chunk { border-radius: 4px; background: #0A84FF; }
