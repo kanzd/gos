@@ -128,6 +128,9 @@ firefox-esr
 # --- installer
 calamares
 calamares-settings-debian
+# rsync is a dependency of the installer settings, which the installer removes from the
+# new system: keep it as a tool of its own
+rsync
 # the installer slideshow (Calamares is Qt 6; Debian's settings pull in only the Qt 5 modules)
 qml6-module-qtquick
 qml6-module-qtquick-window
