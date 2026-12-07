@@ -469,6 +469,12 @@ def lock_enabled(s):
 def apply_power(s):
     off = int(s.get("display_off", 10))
     sleep = int(s.get("sleep_after", 0))
+    lid = s.get("lid_close", "sleep")
+    if live_session():
+        # Trying or installing GOS: a black screen mid-install looks like a freeze,
+        # and sleeping on lid close would interrupt the installation.
+        off, sleep, lid = 0, 0, "display"
+        run(["xset", "s", "off", "-dpms"])   # X's own screensaver blanks after 10 minutes too
     for src in ("ac", "battery"):
         xfset(XFPM, "/xfce4-power-manager/dpms-enabled", "bool", off > 0)
         xfset(XFPM, "/xfce4-power-manager/blank-on-%s" % src, "int", off)
@@ -478,7 +484,7 @@ def apply_power(s):
         xfset(XFPM, "/xfce4-power-manager/inactivity-on-%s" % src, "uint", sleep if sleep >= 15 else 14)
         xfset(XFPM, "/xfce4-power-manager/inactivity-sleep-mode-on-%s" % src, "uint", 1)
         xfset(XFPM, "/xfce4-power-manager/lid-action-on-%s" % src, "uint",
-              {"sleep": 1, "display": 0, "nothing": 0}.get(s.get("lid_close", "sleep"), 1))
+              {"sleep": 1, "display": 0, "nothing": 0}.get(lid, 1))
     xfset(XFPM, "/xfce4-power-manager/power-button-action", "uint",
           {"ask": 3, "sleep": 1, "shutdown": 4}.get(s.get("power_button", "ask"), 3))
     xfset(XFPM, "/xfce4-power-manager/sleep-button-action", "uint", 1)

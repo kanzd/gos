@@ -38,7 +38,18 @@
 | Optional packages + 32-bit Wine | `hooks/normal/0100-*` |
 | WhiteSur GTK/icon/cursor themes | `hooks/normal/0200-*` (cloned at build time) |
 | Defaults, artwork, branding, installer | `hooks/normal/0300-*` + `includes.chroot/usr/share/gos/` |
+| Installer: boot loader step, packages on the ISO | `hooks/normal/0360-*`, `hooks/normal/0960-*` (see Installer) |
 | Size cleanup | `hooks/normal/0900-*` |
+
+## Installer
+
+GOS uses Calamares with Debian's settings (`calamares-settings-debian`) and GOS branding. The installer copies the live system to the disk, then installs GRUB into it with apt. GOS changes three things:
+
+- **Tools in the live system:** `squashfs-tools`, `dosfstools`, `mtools`, `btrfs-progs`, `ntfs-3g` and `cryptsetup` are in `gos.list.chroot`. Calamares needs them to unpack the system, format the EFI partition, shrink a Windows partition for dual boot, and set up encrypted disks.
+- **Packages on the medium:** `hooks/normal/0960-gos-installer-pool.hook.binary` puts GRUB (BIOS and UEFI), the signed shim and GRUB, efibootmgr and the LUKS packages, with their dependencies, in `pool/` and `dists/trixie` on the ISO. The installer's `sources-media` step makes the medium an apt source, so installing needs no internet. live-build's own `*.list.binary` mechanism can't download anything with `--build-with-chroot false`, which is why GOS uses the hook instead.
+- **Secure Boot:** `hooks/normal/0360-gos-installer.hook.chroot` replaces Debian's boot loader step with `usr/share/gos/defaults/calamares-bootloader-config`, using a dpkg diversion. On UEFI PCs it also installs `shim-signed` and `grub-efi-amd64-signed`, so the installed system starts with Secure Boot on.
+
+The installer's own password rules are relaxed in `defaults/calamares-users.conf`: only a non-empty password is required, and "Require strong passwords" is available as an option.
 
 ## Cove
 

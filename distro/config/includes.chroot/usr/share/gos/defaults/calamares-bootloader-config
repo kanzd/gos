@@ -1,0 +1,29 @@
+#!/bin/sh
+# GOS version of Debian's calamares-bootloader-config (the installer's
+# "bootloader-config" step; hook 0360 puts it in place with dpkg-divert).
+#
+# It installs GRUB into the new system, from the package pool on the GOS medium
+# (or the network). Debian's version installs only grub-efi on UEFI PCs, so an
+# installed system would not start with Secure Boot on. GOS also installs the
+# Microsoft-signed shim and the Debian-signed GRUB: grub-install then sets up the
+# signed boot chain by itself. It works with Secure Boot off too.
+
+CHROOT=$(mount | grep proc | grep calamares | awk '{print $3}' | sed -e "s#/proc##g")
+export DEBIAN_FRONTEND=noninteractive
+
+if [ "$(mount | grep "$CHROOT"" " | cut -c -16)" = "/dev/mapper/luks" ]; then
+    echo "UMASK=0077" > "$CHROOT"/etc/initramfs-tools/conf.d/initramfs-permissions
+    chroot "$CHROOT" apt-get -y install cryptsetup-initramfs cryptsetup keyutils || exit 1
+fi
+
+echo "Running bootloader-config..."
+if [ -d /sys/firmware/efi/efivars ]; then
+    echo " * Installing grub-efi with the signed shim (UEFI, Secure Boot ready)..."
+    chroot "$CHROOT" apt-get -y install grub-efi-amd64 grub-efi-amd64-signed shim-signed efibootmgr || exit 1
+else
+    echo " * Installing grub-pc (BIOS)..."
+    chroot "$CHROOT" apt-get -y install grub-pc || exit 1
+fi
+
+sed -i "s/#GRUB_DISABLE_OS_PROBER=false/# OS_PROBER re-enabled by the GOS installer (finds Windows and other systems):\nGRUB_DISABLE_OS_PROBER=false/g" "$CHROOT"/etc/default/grub
+chroot "$CHROOT" /usr/sbin/update-grub

@@ -1,0 +1,11 @@
+#!/bin/sh
+# GOS: installer (Calamares) adjustments that replace files of Debian's
+# calamares-settings-debian. A dpkg diversion keeps them in place over package updates.
+set -e
+
+# Boot loader step: also install the signed shim and GRUB on UEFI PCs, so an
+# installed GOS starts with Secure Boot on.
+H=/usr/share/calamares/helpers/calamares-bootloader-config
+dpkg-divert --package gos --rename --divert "$H.debian" --add "$H"
+install -m 755 /usr/share/gos/defaults/calamares-bootloader-config "$H"
+echo "GOS: installer boot loader step replaced ($H)"

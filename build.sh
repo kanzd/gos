@@ -28,7 +28,7 @@ say() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 say "Checking build tools"
 # The final ISO stages run on the build host (--build-with-chroot false), so it needs these tools.
 TOOLS="live-build debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin grub-efi-ia32-bin
-       mtools dosfstools syslinux syslinux-common syslinux-utils isolinux librsvg2-bin zstd rsync curl dctrl-tools"
+       mtools dosfstools syslinux syslinux-common syslinux-utils isolinux librsvg2-bin zstd rsync curl dctrl-tools apt-utils"
 # shellcheck disable=SC2086
 if ! dpkg -s $TOOLS >/dev/null 2>&1; then
     apt-get update

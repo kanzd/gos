@@ -128,6 +128,21 @@ firefox-esr
 # --- installer
 calamares
 calamares-settings-debian
+# the installer slideshow (Calamares is Qt 6; Debian's settings pull in only the Qt 5 modules)
+qml6-module-qtquick
+qml6-module-qtquick-window
+qml6-module-qtqml-workerscript
+# what the installer runs in the live system: unpack the system, format the EFI
+# partition, Btrfs, resize Windows (NTFS) for dual boot, encrypted disks
+squashfs-tools
+dosfstools
+mtools
+btrfs-progs
+ntfs-3g
+cryptsetup
+# Secure Boot: the signed boot chain, for the ISO itself and for installed systems
+shim-signed
+grub-efi-amd64-signed
 
 # --- tools used while building the image (removed again by the last hook)
 git
