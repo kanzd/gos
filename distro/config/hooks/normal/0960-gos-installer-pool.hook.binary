@@ -35,7 +35,12 @@ apt_pool() {
         -o APT::Install-Recommends=false "$@"
 }
 
-apt_pool update
+# retry: a short network or DNS hiccup would otherwise fail the whole build
+i=0
+until apt_pool update && apt_pool -s install efibootmgr >/dev/null 2>&1; do
+    i=$((i + 1)); [ $i -lt 6 ] || { echo "GOS: cannot reach the Debian mirror"; exit 1; }
+    echo "GOS: package index download failed, retrying in 20 s ($i/5)"; sleep 20
+done
 # UEFI: GRUB plus the signed shim and GRUB for Secure Boot (see calamares-bootloader-config)
 apt_pool -y --download-only install grub-efi grub-efi-amd64 grub-efi-amd64-bin \
     grub-efi-amd64-signed shim-signed efibootmgr

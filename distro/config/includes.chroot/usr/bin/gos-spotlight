@@ -1,9 +1,12 @@
 #!/bin/sh
 # GOS Spotlight - search apps (and run commands) from anywhere: Super+Space.
 pkill -x rofi && exit 0
+# rofi refuses to start when the session's language is not installed (see gos-launchpad)
+[ -n "$(locale 2>&1 >/dev/null)" ] && export LC_ALL=C.UTF-8
 THEME=light
 [ "$(python3 -c 'import json,os;print(json.load(open(os.path.expanduser("~/.config/gos/state.json"))).get("dark"))' 2>/dev/null)" = "True" ] && THEME=dark
 # Typed commands run through the shell, so pipes, ';' and builtins work instead of erroring.
-exec rofi -show drun -modi "drun,run,filebrowser" -show-icons \
+ICONS=$(xfconf-query -c xsettings -p /Net/IconThemeName 2>/dev/null)   # see gos-launchpad
+exec rofi -show drun -modi "drun,run,filebrowser" -show-icons -icon-theme "${ICONS:-WhiteSur}" \
      -run-command "sh -c '{cmd}'" \
      -theme /usr/share/gos/rofi/spotlight-$THEME.rasi

@@ -1,4 +1,15 @@
 #!/bin/sh
 # GOS Launchpad - a full-screen grid of every app: F4 or Super+A.
 pkill -x rofi && exit 0
-exec rofi -show drun -show-icons -theme /usr/share/gos/rofi/launchpad.rasi
+# rofi refuses to start when the session's language is not installed on the system
+# ("Failed to set locale"): fall back to the always-present C.UTF-8 then.
+if [ -n "$(locale 2>&1 >/dev/null)" ]; then
+    export LC_ALL=C.UTF-8
+fi
+# rofi does not follow the desktop's icon theme by itself: without this, icons that
+# only WhiteSur has (Launchpad, Network, Themes...) are blank and the rest mismatched.
+ICONS=$(xfconf-query -c xsettings -p /Net/IconThemeName 2>/dev/null)
+LOG="${XDG_CACHE_HOME:-$HOME/.cache}/gos/launchpad.log"
+mkdir -p "$(dirname "$LOG")"
+exec rofi -show drun -show-icons -icon-theme "${ICONS:-WhiteSur}" \
+     -theme /usr/share/gos/rofi/launchpad.rasi 2>"$LOG"

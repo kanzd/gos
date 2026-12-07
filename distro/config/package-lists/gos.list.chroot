@@ -135,6 +135,10 @@ rsync
 qml6-module-qtquick
 qml6-module-qtquick-window
 qml6-module-qtqml-workerscript
+# Language support: without it the language chosen in the installer (en_US.UTF-8, ...)
+# is never generated on the installed system, and programs that need it - rofi, so
+# Launchpad and the app switcher - refuse to start
+locales
 # what the installer runs in the live system: unpack the system, format the EFI
 # partition, Btrfs, resize Windows (NTFS) for dual boot, encrypted disks
 squashfs-tools
