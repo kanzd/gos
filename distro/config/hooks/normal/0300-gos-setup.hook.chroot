@@ -161,7 +161,10 @@ if [ -f /usr/share/applications/calamares-install-debian.desktop ] && [ -f /usr/
 fi
 # Background services, not apps: keep them out of Launchpad (picom has no icon either).
 for f in /usr/share/applications/picom.desktop; do
-    if [ -f "$f" ] && ! grep -q '^NoDisplay=' "$f"; then echo 'NoDisplay=true' >> "$f"; fi
+    [ -f "$f" ] || continue
+    # picom's own file says NoDisplay=false: replace it, or add the line if there is none
+    if grep -q '^NoDisplay=' "$f"; then sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$f"
+    else echo 'NoDisplay=true' >> "$f"; fi
 done
 
 # LibreOffice: open straight to the document (no first-run wizard / tip of the day).
