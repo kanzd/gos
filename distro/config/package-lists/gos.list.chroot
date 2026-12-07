@@ -135,6 +135,9 @@ rsync
 qml6-module-qtquick
 qml6-module-qtquick-window
 qml6-module-qtqml-workerscript
+# Faster start: the boot image (initrd) is set to zstd compression, but without this
+# tool Debian silently falls back to gzip, which unpacks several times slower
+zstd
 # Language support: without it the language chosen in the installer (en_US.UTF-8, ...)
 # is never generated on the installed system, and programs that need it - rofi, so
 # Launchpad and the app switcher - refuse to start

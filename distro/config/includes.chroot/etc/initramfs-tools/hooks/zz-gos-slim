@@ -1,0 +1,46 @@
+#!/bin/sh
+# GOS: keep the boot image (initrd) small, so the computer starts faster.
+#
+# The boot splash makes Debian queue every graphics driver for the initrd, each with
+# all its firmware: AMD (~80 MB), NVIDIA (~60 MB), Intel; and the network drivers
+# bring firmware of rare server network cards. That made the initrd about 150 MB,
+# read and unpacked at every start. None of it is needed to find and mount the
+# disk: the graphics driver loads a moment later from the installed system, as it
+# always does, and the splash shows on the firmware's framebuffer until then.
+# Small display drivers (virtual machines, simple cards) stay in.
+#
+# Hooks run before mkinitramfs copies the queued modules (apply_add_modules, which
+# also copies their firmware), so the big drivers are taken off the queue here.
+# Debian 13 (initramfs-tools 0.148) keeps that queue in the file $__MODULES_TO_ADD.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0 ;; esac
+
+[ -n "$DESTDIR" ] && [ -n "$MODULESDIR" ] || exit 0
+
+BIG="drivers/gpu/drm/amd drivers/gpu/drm/radeon drivers/gpu/drm/nouveau
+     drivers/gpu/drm/i915 drivers/gpu/drm/xe
+     drivers/net/ethernet/netronome drivers/net/ethernet/cavium/liquidio"
+
+# 1. not yet copied: drop them from the queue
+if [ -n "$__MODULES_TO_ADD" ] && [ -s "$__MODULES_TO_ADD" ]; then
+    names=$(mktemp)
+    for d in $BIG; do
+        [ -d "$MODULESDIR/kernel/$d" ] && find "$MODULESDIR/kernel/$d" -name '*.ko*' -printf '%f\n'
+    done | sed 's/\.ko.*$//' | sed 'p; s/-/_/g; p; s/_/-/g' | sort -u > "$names"   # - and _ both
+    grep -vxF -f "$names" "$__MODULES_TO_ADD" > "$names.keep" || true
+    cat "$names.keep" > "$__MODULES_TO_ADD"
+    rm -f "$names" "$names.keep"
+fi
+
+# 2. already copied (the network drivers, by MODULES=most): remove them and their firmware
+for base in "$DESTDIR/usr/lib/modules/$version/kernel" "$DESTDIR/lib/modules/$version/kernel"; do
+    [ -d "$base" ] || continue
+    for d in $BIG; do rm -rf "${base:?}/$d"; done
+done
+for fw in "$DESTDIR/usr/lib/firmware" "$DESTDIR/lib/firmware"; do
+    [ -d "$fw" ] || continue
+    for d in amdgpu radeon nvidia i915 xe netronome liquidio; do rm -rf "${fw:?}/$d"; done
+done
+# mkinitramfs runs depmod afterwards, so the module index matches what is left.
+exit 0

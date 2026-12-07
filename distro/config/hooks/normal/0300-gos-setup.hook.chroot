@@ -123,6 +123,11 @@ printf '\nWelcome to GOS 1.0. GOS is free software built on Debian GNU/Linux;\nt
 install -d /etc/default/grub.d
 echo 'GRUB_DISTRIBUTOR="GOS"' > /etc/default/grub.d/gos.cfg
 echo 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"' >> /etc/default/grub.d/gos.cfg
+# Faster start. The menu stays visible (dual boot) but for 3 s, not 5. After a crash or
+# power cut Debian waits 30 s - and on UEFI with an encrypted disk or Btrfs, where GRUB
+# cannot record a good boot, it waits 30 s at EVERY start: 5 s is enough to choose.
+echo 'GRUB_TIMEOUT=3' >> /etc/default/grub.d/gos.cfg
+echo 'GRUB_RECORDFAIL_TIMEOUT=5' >> /etc/default/grub.d/gos.cfg
 
 # Installer (Calamares) branding
 B=/etc/calamares/branding/gos

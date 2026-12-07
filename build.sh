@@ -49,7 +49,8 @@ cp -a "$SRC/distro/." "$BUILD_DIR/"
 # Windows checkouts may have CRLF line endings: scripts must be LF.
 find "$BUILD_DIR" -type f \( -name '*.hook.*' -o -path '*/auto/*' -o -path '*/usr/bin/*' -o -path '*/usr/lib/gos/*' \) \
     -exec sed -i 's/\r$//' {} +
-chmod +x "$BUILD_DIR"/auto/* "$BUILD_DIR"/config/hooks/normal/* "$BUILD_DIR"/config/includes.chroot/usr/bin/*
+chmod +x "$BUILD_DIR"/auto/* "$BUILD_DIR"/config/hooks/normal/* "$BUILD_DIR"/config/includes.chroot/usr/bin/* \
+         "$BUILD_DIR"/config/includes.chroot/etc/initramfs-tools/hooks/*
 
 COVE_DST="$BUILD_DIR/config/includes.chroot/opt/gos/cove/CoveSetup.exe"
 COVE_DEB=$(ls "$SRC"/packages/cove-browser_*.deb 2>/dev/null | head -n 1 || true)
